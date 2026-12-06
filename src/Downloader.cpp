@@ -186,7 +186,7 @@ namespace downloader {
             if (!file) { curl_easy_cleanup(curl); set_install_error("Failed to open " + path.string()); return false; }
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.3");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.4");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
