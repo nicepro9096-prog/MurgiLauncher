@@ -257,7 +257,7 @@ void Launcher::init() {
 #endif
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-    window_ = glfwCreateWindow(700, 550, "CLauncher 1.0.3", nullptr, nullptr);
+    window_ = glfwCreateWindow(700, 550, "CLauncher 1.0.4", nullptr, nullptr);
     if (!window_) throw std::runtime_error("GLFW window creation failed");
     // Нижняя граница — чтобы элементы не наезжали друг на друга; сверху
     // ограничений нет, высота подстраивается под содержимое по мере
