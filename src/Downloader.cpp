@@ -220,7 +220,7 @@ namespace downloader {
         std::string data;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.3");
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.4");
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_string_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
