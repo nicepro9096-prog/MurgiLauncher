@@ -238,7 +238,8 @@ Launcher::~Launcher() {
     MinecraftInstaller::request_cancel();
     if (reload_thread_.joinable()) reload_thread_.join();
     if (worker_.joinable()) worker_.join();
- 
+    g_active_launcher = nullptr;
+
     if (window_) {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplGlfw_Shutdown();
