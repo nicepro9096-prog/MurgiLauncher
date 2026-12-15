@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
+#include <cerrno>
 #include <stdexcept>
 #include <filesystem>
 #include <vector>
@@ -18,6 +19,8 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -187,6 +190,51 @@ static bool extractZipWithMiniz(const fs::path& archivePath, const fs::path& des
     return true;
 }
 
+#ifndef _WIN32
+static bool extractTarGzWithSystemTar(const fs::path& archivePath,
+                                      const fs::path& destDir,
+                                      std::string& errOut)
+{
+    std::error_code ec;
+    fs::create_directories(destDir, ec);
+    if (ec) {
+        errOut = "Failed to create destination directory: " + ec.message();
+        return false;
+    }
+
+    const std::string archStr = archivePath.string();
+    const std::string destStr = destDir.string();
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        errOut = "fork() failed: " + std::string(std::strerror(errno));
+        return false;
+    }
+
+    if (pid == 0) {
+        const char* argv[] = {"tar", "-xzf", archStr.c_str(), "-C", destStr.c_str(), nullptr};
+        execvp("tar", const_cast<char* const*>(argv));
+        _exit(127);
+    }
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            errOut = "waitpid() failed: " + std::string(std::strerror(errno));
+            return false;
+        }
+    }
+
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        errOut = "tar failed with exit code " +
+                 std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        return false;
+    }
+
+    return true;
+}
+#endif
+
 void JavaManager::log(const std::string& message, bool isError)
 {
     if (isError) LOG_ERROR(message);
@@ -265,8 +313,10 @@ std::string JavaManager::getDownloadUrl(JavaVersion version)
 {
 #ifdef _WIN32
     const char* os = "windows";
+    const char* archiveType = "zip";
 #else
     const char* os = "linux";
+    const char* archiveType = "tar.gz";
 #endif
 
     const char* versions[] = {"8", "17", "21", "25"};
@@ -274,7 +324,7 @@ std::string JavaManager::getDownloadUrl(JavaVersion version)
 
     return std::string("https://api.adoptium.net/v3/binary/latest/") +
            versions[idx] + "/ga/" + os +
-           "/x64/jre/hotspot/normal/eclipse?project=jdk&archive_type=zip";
+           "/x64/jre/hotspot/normal/eclipse?project=jdk&archive_type=" + archiveType;
 }
 
 fs::path JavaManager::getJavaDirectory(JavaVersion version) const
@@ -422,7 +472,12 @@ void JavaManager::verifyJavaInstallation(const fs::path& javaBinary, JavaVersion
 void JavaManager::downloadJava(JavaVersion version)
 {
     const fs::path javaDir = getJavaDirectory(version);
-    const fs::path archivePath = runtimeDir / (javaDir.filename().string() + ".zip");
+#ifdef _WIN32
+    const char* archiveExt = ".zip";
+#else
+    const char* archiveExt = ".tar.gz";
+#endif
+    const fs::path archivePath = runtimeDir / (javaDir.filename().string() + archiveExt);
 
     const std::string url = getDownloadUrl(version);
 
@@ -493,7 +548,12 @@ void JavaManager::extractJava(JavaVersion version, const fs::path& archivePath)
         log("Extracting Java to: " + tempJavaDir.string());
 
         std::string extractErr;
-        if (!extractZipWithMiniz(archivePath, tempJavaDir, extractErr)) {
+#ifdef _WIN32
+        const bool extracted = extractZipWithMiniz(archivePath, tempJavaDir, extractErr);
+#else
+        const bool extracted = extractTarGzWithSystemTar(archivePath, tempJavaDir, extractErr);
+#endif
+        if (!extracted) {
             throw std::runtime_error("Failed to extract Java archive: " + extractErr);
         }
 
