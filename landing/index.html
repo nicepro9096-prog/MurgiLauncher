@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLauncher — лаунчер Minecraft на 7 МБ</title>
+<meta name="description" content="CLauncher — нативный лаунчер Minecraft на 7 МБ для Linux и Windows. Fabric, Forge, Quilt, NeoForge, без рекламы, телеметрии и входа в аккаунт. Открытый код, GPL-3.0.">
+<meta property="og:title" content="CLauncher — лаунчер Minecraft на 7 МБ">
+<meta property="og:description" content="Нативный C++20. Fabric, Forge, Quilt, NeoForge. Без рекламы и телеметрии. Linux и Windows.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="clauncher.png">
+<meta name="theme-color" content="#0d1117">
+<link rel="icon" type="image/png" href="clauncher.png">
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#131a23; --line:#223247; --fg:#e6edf3; --muted:#93a1b1;
+    --logo:#00558b; --blue:#1f6feb; --blue-hover:#388bfd; --blue-text:#58a6ff;
+    --blue-soft:#0d1b2e; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--fg);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--blue-text);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 20px}
+  img{display:block}
+  .logo-img{border-radius:8px;flex:none}
+
+  header{padding:20px 0;border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--fg)}
+  .brand:hover{text-decoration:none}
+  .nav-links{margin-left:auto;display:flex;gap:18px;font-size:14px;flex-wrap:wrap}
+  .nav-links a{color:var(--muted)}
+  .nav-links a:hover{color:var(--fg);text-decoration:none}
+
+  .hero{padding:68px 0 56px;text-align:center}
+  .hero-logo{width:104px;height:104px;margin:0 auto 26px;border-radius:22px;
+             box-shadow:0 12px 40px rgba(0,85,139,.55)}
+  .kicker{display:inline-block;font-size:13px;letter-spacing:.08em;text-transform:uppercase;
+          color:var(--blue-text);border:1px solid var(--line);background:var(--blue-soft);
+          padding:5px 12px;border-radius:999px}
+  h1{font-size:clamp(34px,6vw,58px);line-height:1.08;margin:20px 0 14px;letter-spacing:-.02em}
+  h1 .big{color:var(--blue-text)}
+  .lead{font-size:clamp(16px,2.2vw,20px);color:var(--muted);max-width:640px;margin:0 auto 30px}
+  .lead b{color:var(--fg);font-weight:600}
+
+  .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:9px;padding:13px 22px;border-radius:10px;
+       font-weight:600;border:1px solid var(--line);color:var(--fg);background:var(--bg2);
+       transition:transform .12s ease,border-color .12s,background .12s}
+  .btn:hover{transform:translateY(-1px);text-decoration:none;border-color:#35526f}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  .btn.primary:hover{background:var(--blue-hover);border-color:var(--blue-hover)}
+  .btn small{font-weight:500;opacity:.8;color:inherit}
+  .hint{font-size:13px;color:var(--muted);margin-top:16px}
+  .hint code{color:var(--blue-text)}
+
+  section{padding:56px 0;border-top:1px solid var(--line)}
+  h2{font-size:clamp(24px,3.4vw,32px);margin:0 0 10px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 30px;max-width:640px}
+
+  .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+  .card{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+  .card h3{margin:0 0 8px;font-size:16px;color:var(--blue-text)}
+  .card p{margin:0;color:var(--muted);font-size:14.5px}
+  .card .rule{width:28px;height:3px;border-radius:2px;background:var(--blue);margin-bottom:14px}
+
+  .sizes{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:8px}
+  .size{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);padding:24px;text-align:center}
+  .size .num{font-size:44px;font-weight:800;color:var(--blue-text);line-height:1}
+  .size .lbl{color:var(--muted);font-size:14px;margin-top:6px}
+
+  table{width:100%;border-collapse:collapse;font-size:14.5px}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg2)}
+  th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--muted);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+  tr:last-child td{border-bottom:none}
+  td.yes{color:var(--blue-text)}
+  td.no{color:#8b949e}
+  tr.me{background:var(--blue-soft)}
+  tr.me td{font-weight:600}
+
+  .code{display:flex;align-items:center;gap:10px;background:#0a0f15;border:1px solid var(--line);
+        border-radius:10px;padding:12px 14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+        font-size:14px;overflow-x:auto}
+  .code span{color:#79c0ff}
+  .code button{margin-left:auto;background:#16233a;border:1px solid var(--line);color:var(--muted);
+        border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer;flex:none}
+  .code button:hover{color:var(--fg);border-color:var(--blue)}
+
+  details{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:10px}
+  details summary{cursor:pointer;font-weight:600}
+  details[open]{border-color:#2c4563}
+  details p{color:var(--muted);margin:10px 0 0;font-size:14.5px}
+  details code{color:var(--blue-text)}
+
+  footer{border-top:1px solid var(--line);padding:34px 0;color:var(--muted);font-size:14px}
+  .foot{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  .foot a{color:var(--muted)}
+  .foot a:hover{color:var(--fg)}
+  .foot .right{margin-left:auto}
+  .foot .fl{display:flex;align-items:center;gap:8px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#">
+      <img class="logo-img" src="clauncher.png" alt="CLauncher" width="30" height="30">
+      CLauncher
+    </a>
+    <nav class="nav-links">
+      <a href="#why">Почему</a>
+      <a href="#compare">Сравнение</a>
+      <a href="#install">Установка</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/nur-cpp/CLauncher/releases">Скачать</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <img class="hero-logo" src="clauncher.png" alt="Логотип CLauncher" width="104" height="104">
+    <div><span class="kicker">C++20 · OpenGL 3.3 · GPL-3.0</span></div>
+    <h1>Лаунчер Minecraft<br>весом <span class="big">7 МБ</span></h1>
+    <p class="lead">
+      Нативный, без Electron и Qt. <b>Fabric, Forge, Quilt, NeoForge</b>, отдельные инстансы,
+      автоустановка Java. Ни рекламы, ни телеметрии, ни входа в аккаунт.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/nur-cpp/CLauncher/releases/latest/download/CLauncher-Windows-x64.zip">
+        Windows x64 <small>7.7 МБ</small>
+      </a>
+      <a class="btn" href="https://github.com/nur-cpp/CLauncher/releases/latest/download/CLauncher-Linux.zip">
+        Linux x86_64 <small>6.9 МБ</small>
+      </a>
+      <a class="btn" href="https://github.com/nur-cpp/CLauncher">GitHub</a>
+    </div>
+    <p class="hint">
+      В Windows-сборке нет подписи — SmartScreen попросит «Подробнее → Выполнить в любом случае».
+      В Linux-архиве лежит один самодостаточный <code>AppImage</code>.
+    </p>
+  </div>
+
+  <section id="why">
+    <div class="wrap">
+      <h2>Почему не «ещё один лаунчер»</h2>
+      <p class="sub">Потому что разница не в функциях, а в том, сколько он отнимает у и без того слабого ПК.</p>
+      <div class="sizes">
+        <div class="size"><div class="num">7 МБ</div><div class="lbl">CLauncher, архив</div></div>
+        <div class="size"><div class="num">~200 МБ</div><div class="lbl">Qt-лаунчер</div></div>
+        <div class="size"><div class="num">150–250 МБ</div><div class="lbl">Electron-лаунчер</div></div>
+      </div>
+      <div class="grid" style="margin-top:16px">
+        <div class="card"><div class="rule"></div><h3>Мгновенный старт</h3><p>Нативное окно на OpenGL 3.3. No Chromium, no JavaScript-движок, no Qt.</p></div>
+        <div class="card"><div class="rule"></div><h3>Все модлоадеры</h3><p>Vanilla, Fabric, Forge (старый и новый), Quilt, NeoForge. Vanilla ставится автоматически.</p></div>
+        <div class="card"><div class="rule"></div><h3>Отдельные инстансы</h3><p>У каждого — свои моды и ресурспаки. Библиотеки, ассеты и Java общие на диске.</p></div>
+        <div class="card"><div class="rule"></div><h3>Моды в один клик</h3><p>Fabric API, Sodium, Lithium, FerriteCore — прямо с Modrinth, галочкой.</p></div>
+        <div class="card"><div class="rule"></div><h3>Java скачается сама</h3><p>Нужная версия Adoptium JRE подтягивается автоматически. Руками ничего ставить не надо.</p></div>
+        <div class="card"><div class="rule"></div><h3>Без слежки</h3><p>Нет рекламы, телеметрии, магазина и обязательного аккаунта. Оффлайн-ник работает сразу.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <h2>Сравнение</h2>
+      <p class="sub">Размеры — официальных сборок на момент публикации. Поправки — через issue.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th></th><th>CLauncher</th><th>Prism / MultiMC</th><th>TLauncher</th><th>Electron-лаунчеры</th></tr>
+          </thead>
+          <tbody>
+            <tr class="me"><td>Размер загрузки</td><td class="yes">7 МБ</td><td>~200 МБ</td><td>~50 МБ</td><td>150–250 МБ</td></tr>
+            <tr><td>Технология</td><td>C++20 / OpenGL</td><td>Qt</td><td>Java</td><td>Electron</td></tr>
+            <tr><td>Реклама / телеметрия</td><td class="yes">Нет</td><td class="yes">Нет</td><td class="no">Реклама</td><td class="no">Есть</td></tr>
+            <tr><td>Аккаунт обязателен</td><td class="yes">Нет</td><td class="yes">Нет</td><td class="yes">Нет</td><td class="no">Да</td></tr>
+            <tr><td>Открытый код</td><td class="yes">GPL-3.0</td><td class="yes">GPL-3.0</td><td class="no">Нет</td><td class="no">Частично</td></tr>
+            <tr><td>Тянет ноутбук 2012 года</td><td class="yes">Да</td><td class="no">Тяжело</td><td class="yes">Да</td><td class="no">Нет</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="wrap">
+      <h2>Установка</h2>
+      <p class="sub">Linux — один AppImage без установки. Windows — распаковать архив. Всё.</p>
+
+      <p style="margin:0 0 8px;color:var(--muted);font-size:14px">Linux — один AppImage, без установки</p>
+      <div class="code">
+        <span>unzip CLauncher-Linux.zip &amp;&amp; chmod +x CLauncher-Linux/CLauncher-x86_64.AppImage &amp;&amp; ./CLauncher-Linux/CLauncher-x86_64.AppImage</span>
+        <button onclick="copy(this,'unzip CLauncher-Linux.zip && chmod +x CLauncher-Linux/CLauncher-x86_64.AppImage && ./CLauncher-Linux/CLauncher-x86_64.AppImage')">Копировать</button>
+      </div>
+
+      <p style="margin:22px 0 8px;color:var(--muted);font-size:14px">Linux, сборка из исходников</p>
+      <div class="code">
+        <span>git clone https://github.com/nur-cpp/CLauncher.git &amp;&amp; cd CLauncher &amp;&amp; cmake -B build -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build -j"$(nproc)"</span>
+        <button onclick="copy(this,'git clone https://github.com/nur-cpp/CLauncher.git && cd CLauncher && cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j&quot;$(nproc)&quot;')">Копировать</button>
+      </div>
+
+      <p style="margin:22px 0 8px;color:var(--muted);font-size:14px">Windows</p>
+      <div class="code">
+        <span>Скачать CLauncher-Windows-x64.zip → распаковать → запустить CLauncher.exe</span>
+        <button onclick="copy(this,'https://github.com/nur-cpp/CLauncher/releases/latest/download/CLauncher-Windows-x64.zip')">Ссылка</button>
+      </div>
+
+      <p class="hint">Требования: Linux — glibc 2.35+, Windows — 10 или новее. В обоих случаях нужен OpenGL 3.3 Core.</p>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <h2>FAQ</h2>
+      <details><summary>Это пиратство?</summary><p>Нет. Игра скачивается с официального манифеста Mojang. Оффлайн-режим по нику — стандартный режим всех открытых лаунчеров. Для игры на серверах нужна лицензия.</p></details>
+      <details><summary>Почему антивирус ругается?</summary><p>Windows-сборка не подписана — сертификат стоит денег. В каждом релизе есть SHA-256, а собрать из исходников можно одной командой (см. выше).</p></details>
+      <details><summary>Поддерживается вход через Microsoft?</summary><p>Пока нет, это в планах. Сейчас — оффлайн-профиль по нику.</p></details>
+      <details><summary>Где лежат инстансы и логи?</summary><p>Linux: <code>~/.clauncher/</code>, Windows: <code>%APPDATA%\CLauncher\</code>. Логи — в подпапке <code>logs/clauncher.log</code>.</p></details>
+      <details><summary>Можно ставить моды вручную?</summary><p>Да, просто положите их в папку <code>mods/</code> нужного инстанса — это обычные каталоги.</p></details>
+      <details><summary>Чем отличается от Prism Launcher?</summary><p>Размером и весом: 7 МБ против ~200, нативный C++ без Qt, запуск на OpenGL 3.3 и старом железе. По функциям Prism пока шире (аккаунты, интеграции).</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span class="fl"><img class="logo-img" src="clauncher.png" alt="" width="20" height="20"> © <span id="y">2026</span> CLauncher · GPL-3.0-or-later</span>
+    <span class="right"></span>
+    <a href="https://github.com/nur-cpp/CLauncher">GitHub</a>
+    <a href="https://github.com/nur-cpp/CLauncher/releases">Релизы</a>
+    <a href="https://discord.gg/kazYTTErkT">Discord</a>
+  </div>
+</footer>
+
+<script>
+  function copy(btn, text){
+    navigator.clipboard.writeText(text).then(function(){
+      var t = btn.textContent; btn.textContent = "Скопировано";
+      setTimeout(function(){ btn.textContent = t; }, 1400);
+    });
+  }
+  document.getElementById('y').textContent = new Date().getFullYear();
+</script>
+</body>
+</html>
