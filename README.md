@@ -14,8 +14,8 @@
 ---
 
 <p align="center">
-  <img width="49%" alt="CLauncher v1.0.4 Main Window" src="[https://github.com/user-attachments/assets/9f4d0f31-8481-49d7-a79b-ddcbfe9de0f3](https://github.com/user-attachments/assets/9f4d0f31-8481-49d7-a79b-ddcbfe9de0f3)" />
-  <img width="49%" alt="CLauncher v1.0.4 Settings Modal" src="[https://github.com/user-attachments/assets/d1585d76-1e45-430b-a374-f9c4e5ea5c58](https://github.com/user-attachments/assets/d1585d76-1e45-430b-a374-f9c4e5ea5c58)" />
+  <img width="49%" alt="CLauncher v1.0.4 Main Window" src="screenshots/interface_en.png" />
+  <img width="49%" alt="CLauncher v1.0.4 Settings Modal" src="screenshots/interface_en_settings.png" />
 </p>
 
 ---
@@ -132,3 +132,7 @@ cmake --build build
 
 - **GitHub repository:** [https://github.com/nur-cpp/CLauncher](https://github.com/nur-cpp/CLauncher)
 - **Discord (DM / Friend Request):** `9815900423`
+  
+## License [![License](https://img.shields.io/static/v1?label=License&message=GPL-3.0-or-later&logo=gnu&color=C4282D)](LICENSE)
+
+CLauncher is licensed under `GPL-3.0-or-later`. See the [LICENSE](LICENSE) file for the full text.
