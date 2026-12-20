@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CLauncher VERSION 1.0.4 LANGUAGES C CXX)
+project(Murgi VERSION 1.0.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,14 +8,76 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # CMAKE_BUILD_TYPE=Release, and -march=native pins the binary to a specific CPU
 # and breaks portability of the built launcher.
 # ========== FIND PACKAGES ==========
+find_package(PkgConfig REQUIRED)
 
-find_package(glfw3 REQUIRED)
+# [Murgi] DEPENDENCY RESOLUTION — two modes:
+#   * dynamic (default): CONFIG packages + pkg-config for libcurl; link the
+#     shared libraries (CI zips the DLLs next to the exe);
+#   * static exe (MURGI_STATIC_EXE): NO CONFIG packages may be used — they
+#     only reference the shared DLLs. pkg-config --static resolves the full
+#     static link closure and the `-static` flag (see the standalone block
+#     below) forces ld to pick the .a archives instead of .dll.a.
+if(MURGI_STATIC_EXE AND WIN32)
+    set(OPENSSL_USE_STATIC_LIBS ON CACHE BOOL "" FORCE)
+    # -lglfw3 → libglfw3.a (the imported `glfw` target would point at
+    # libglfw3.dll.a, which is useless for a static link).
+    set(MURGI_GLFW_LIB glfw3)
+    execute_process(
+        COMMAND ${PKG_CONFIG_EXECUTABLE} --static --libs libcurl
+        OUTPUT_VARIABLE _murgi_curl_libs
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _murgi_curl_rc)
+    if(NOT _murgi_curl_rc EQUAL 0 OR _murgi_curl_libs STREQUAL "")
+        message(FATAL_ERROR "pkg-config --static --libs libcurl failed (rc=${_murgi_curl_rc})")
+    endif()
+    string(REPLACE " " ";" _murgi_curl_list "${_murgi_curl_libs}")
+    set(MURGI_CURL_LIB "")
+    foreach(_murgi_l IN LISTS _murgi_curl_list)
+        if(_murgi_l MATCHES "^-")
+            list(APPEND MURGI_CURL_LIB "${_murgi_l}")
+        endif()
+    endforeach()
+    if(MURGI_CURL_LIB STREQUAL "")
+        message(FATAL_ERROR "no link flags from pkg-config libcurl: '${_murgi_curl_libs}'")
+    endif()
+    message(STATUS "Static curl link flags: ${MURGI_CURL_LIB}")
+elseif(MURGI_STATIC_EXE)
+    # Non-Windows static-ish build (dev convenience): same names the original
+    # build used; -static resolves them to archives where available.
+    set(MURGI_GLFW_LIB glfw)
+    find_package(CURL REQUIRED)
+    set(MURGI_CURL_LIB CURL::libcurl)
+else()
+    find_package(glfw3 REQUIRED)
+    set(MURGI_GLFW_LIB glfw)
+    # pkg-config gives the plain -l/-L flags for the shared libcurl; fall back
+    # to CMake's CURL::libcurl when pkg-config can't answer.
+    execute_process(
+        COMMAND ${PKG_CONFIG_EXECUTABLE} --libs libcurl
+        OUTPUT_VARIABLE _murgi_curl_libs
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _murgi_curl_rc)
+    set(MURGI_CURL_LIB "")
+    if(_murgi_curl_rc EQUAL 0 AND NOT _murgi_curl_libs STREQUAL "")
+        string(REPLACE " " ";" _murgi_curl_list "${_murgi_curl_libs}")
+        foreach(_murgi_l IN LISTS _murgi_curl_list)
+            if(_murgi_l MATCHES "^-")
+                list(APPEND MURGI_CURL_LIB "${_murgi_l}")
+            endif()
+        endforeach()
+    endif()
+    if(MURGI_CURL_LIB STREQUAL "")
+        find_package(CURL REQUIRED)
+        set(MURGI_CURL_LIB CURL::libcurl)
+    endif()
+endif()
+
 find_package(OpenGL REQUIRED)
-find_package(CURL REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 find_package(nlohmann_json 3.2.0 QUIET)
-find_package(PkgConfig REQUIRED)
 pkg_check_modules(IMGUI imgui)
 
 # ========== FETCH CONTENT (MINIZ) ==========
@@ -49,6 +111,7 @@ include_directories(${IMGUI_INCLUDE_DIRS})
 set(SOURCES
     src/main.cpp
     src/launcher.cpp
+    src/microsoft_auth.cpp
     src/version_scanner.cpp
     src/version_manager.cpp
     src/java_launcher.cpp
@@ -77,20 +140,47 @@ if(NOT IMGUI_FOUND)
 endif()
 
 # ========== BUILD EXECUTABLE ==========
-add_executable(CLauncher ${SOURCES})
+add_executable(Murgi ${SOURCES})
 
 # .exe icon (Windows): embed clauncher.ico via resource file.
 # windres processes .rc automatically when file is added to sources.
 if(WIN32)
-    target_sources(CLauncher PRIVATE clauncher.rc)
+    target_sources(Murgi PRIVATE clauncher.rc)
+endif()
+
+# ========== [Murgi] STANDALONE STATIC LINK ==========
+if(MURGI_STATIC_EXE AND WIN32)
+    # curl.h must not decorate symbols as dllimport when linking libcurl.a.
+    target_compile_definitions(Murgi PRIVATE CURL_STATICLIB)
+    # -static makes every -l resolve to .a archives (libglfw3.a, libcurl.a, ...).
+    target_link_options(Murgi PRIVATE -static)
+    # GLFW's own Windows system dependencies — once glfw3.dll is out of the
+    # picture they are no longer pulled in transitively.
+    target_link_libraries(Murgi PRIVATE ole32 winmm cfgmgr32 hid)
+endif()
+
+# ========== [Murgi] EMBEDDED TLS CA ==========
+# When cacert.pem sits next to CMakeLists.txt it is embedded into the binary
+# (src/cacert_embedded.h.in). curl_tls.cpp materializes it into the data
+# directory at runtime when no cacert.pem is found next to the exe — this is
+# what lets the standalone single-file build verify HTTPS on its own.
+if(EXISTS "${CMAKE_SOURCE_DIR}/cacert.pem")
+    file(READ "${CMAKE_SOURCE_DIR}/cacert.pem" MURGI_CA_PEM)
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/src/cacert_embedded.h.in"
+        "${CMAKE_BINARY_DIR}/generated/cacert_embedded.h" @ONLY)
+    target_include_directories(Murgi PRIVATE "${CMAKE_BINARY_DIR}/generated")
+    target_compile_definitions(Murgi PRIVATE MURGI_HAVE_EMBEDDED_CACERT=1)
+else()
+    message(STATUS "cacert.pem not found next to sources — TLS CA not embedded")
 endif()
 
 # ========== LINK LIBRARIES ==========
 if(WIN32)
-    target_link_libraries(CLauncher PRIVATE
-        glfw
+    target_link_libraries(Murgi PRIVATE
+        ${MURGI_GLFW_LIB}
         OpenGL::GL
-        CURL::libcurl
+        ${MURGI_CURL_LIB}
         Threads::Threads
         miniz
         shell32 user32 gdi32 advapi32
@@ -99,22 +189,22 @@ if(WIN32)
     # Statically link ONLY the GCC/MinGW runtime (libstdc++-6.dll, libgcc_s_seh-1.dll,
     # libwinpthread-1.dll end up inside the exe). glfw3.dll and libcurl-4.dll
     # remain DYNAMIC: CI (build.yml) copies them and transitive mingw-DLLs
-    # next to the exe in CLauncher-Windows-x64.zip, otherwise the program won't start.
-    target_link_options(CLauncher PRIVATE
+    # next to the exe in Murgi-Windows-x64.zip, otherwise the program won't start.
+    target_link_options(Murgi PRIVATE
         -static-libgcc
         -static-libstdc++
     )
 else()
-    target_link_libraries(CLauncher PRIVATE
-        glfw
+    target_link_libraries(Murgi PRIVATE
+        ${MURGI_GLFW_LIB}
         OpenGL::GL
-        CURL::libcurl
+        ${MURGI_CURL_LIB}
         Threads::Threads
         miniz
     )
 endif()
 
-target_link_libraries(CLauncher PRIVATE OpenSSL::Crypto)
+target_link_libraries(Murgi PRIVATE OpenSSL::Crypto)
 
 # ========== TLS CAs ON WINDOWS ==========
 # CI packaging script (build.yml) finds ca-certificates in MSYS2 and copies
@@ -123,11 +213,11 @@ target_link_libraries(CLauncher PRIVATE OpenSSL::Crypto)
 # at build time (including local builds outside CI).
 if(WIN32)
     if(EXISTS "${CMAKE_SOURCE_DIR}/cacert.pem")
-        add_custom_command(TARGET CLauncher POST_BUILD
+        add_custom_command(TARGET Murgi POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/cacert.pem"
-                "$<TARGET_FILE_DIR:CLauncher>/cacert.pem"
-            COMMENT "Copying cacert.pem next to CLauncher.exe"
+                "$<TARGET_FILE_DIR:Murgi>/cacert.pem"
+            COMMENT "Copying cacert.pem next to Murgi.exe"
         )
     else()
         message(WARNING
@@ -140,7 +230,7 @@ if(WIN32)
 endif()
 
 # ========== INSTALL & RELEASE SIZE OPTIMIZATION ==========
-install(TARGETS CLauncher RUNTIME DESTINATION bin)
+install(TARGETS Murgi RUNTIME DESTINATION bin)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     if(WIN32)
@@ -157,13 +247,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # Also added -ffunction-sections/-fdata-sections + --gc-sections
         # (safe on MinGW, further trims dead code) and LTO, which MinGW
         # supports for size reduction.
-        target_compile_options(CLauncher PRIVATE
+        target_compile_options(Murgi PRIVATE
             $<$<CONFIG:Release>:-Os>
             $<$<CONFIG:Release>:-ffunction-sections>
             $<$<CONFIG:Release>:-fdata-sections>
             $<$<CONFIG:Release>:-flto=auto>
         )
-        target_link_options(CLauncher PRIVATE
+        target_link_options(Murgi PRIVATE
             $<$<CONFIG:Release>:-s>
             $<$<CONFIG:Release>:-flto=auto>
             $<$<CONFIG:Release>:-Wl,--gc-sections>
@@ -173,13 +263,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # Applies to ALL configs so nobody can accidentally reintroduce the
         # broken std::string move-ctor by flipping CMAKE_BUILD_TYPE.
         if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16)
-            target_compile_options(CLauncher PRIVATE -fno-declone-ctor-dtor)
+            target_compile_options(Murgi PRIVATE -fno-declone-ctor-dtor)
         endif()
     else()
-        target_compile_options(CLauncher PRIVATE
+        target_compile_options(Murgi PRIVATE
             $<$<CONFIG:Release>:-Os -flto=auto -ffunction-sections -fdata-sections>
         )
-        target_link_options(CLauncher PRIVATE
+        target_link_options(Murgi PRIVATE
             $<$<CONFIG:Release>:-s -flto=auto -Wl,--gc-sections>
         )
     endif()

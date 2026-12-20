@@ -126,29 +126,26 @@ static std::string to_argfile_encoding(const std::string& utf8, bool& lossy) {
 // =========================================================================
 
 static std::string getOptimizationFlags(int javaVersion) {
-    if (javaVersion >= 17) {
-        const unsigned gc_threads = std::max(1u, std::thread::hardware_concurrency() / 2);
-        std::string flags = "-XX:+UnlockExperimentalVMOptions "
-                            "-XX:+UseG1GC "
-                            "-XX:MaxGCPauseMillis=100 "
-                            "-XX:+ParallelRefProcEnabled "
-                            "-XX:G1NewSizePercent=20 "
-                            "-XX:G1MaxNewSizePercent=40 "
-                            "-XX:G1HeapRegionSize=4m "
-                            "-XX:G1ReservePercent=15 "
-                            "-XX:G1HeapWastePercent=5 "
-                            "-XX:InitiatingHeapOccupancyPercent=20 "
-                            "-XX:G1MixedGCLiveThresholdPercent=90 "
-                            "-XX:G1RSetUpdatingPauseTimePercent=5 "
-                            "-XX:SurvivorRatio=8 "
-                            "-XX:MaxTenuringThreshold=4 "
-                            "-XX:+DisableExplicitGC "
-                            "-XX:+PerfDisableSharedMem "
-                            "-XX:ParallelGCThreads=" + std::to_string(gc_threads);
-        if (javaVersion >= 25) flags += " -XX:+UseCompactObjectHeaders";
-        return flags;
-    }
-    return "-XX:+UseParallelGC -XX:MaxGCPauseMillis=50 -XX:+DisableExplicitGC";
+    // [Murgi] Low-overhead G1GC profile tuned for low-spec machines:
+    // dual-core CPU + integrated graphics + 8 GB of RAM (3 GB heap default).
+    // All flags below are valid on Java 8+ (the whole supported range).
+    //   - short pauses (50 ms target) for smoother frametimes,
+    //   - small young gen (20%) + 20% reserve so the heap never thrashes,
+    //   - early concurrent marking (IHOP=15) to avoid full GCs,
+    //   - no explicit GC (System.gc() from mods/OS is ignored).
+    std::string flags =
+        "-XX:+UseG1GC "
+        "-XX:+ParallelRefProcEnabled "
+        "-XX:MaxGCPauseMillis=50 "
+        "-XX:+UnlockExperimentalVMOptions "
+        "-XX:+DisableExplicitGC "
+        "-XX:G1NewSizePercent=20 "
+        "-XX:G1ReservePercent=20 "
+        "-XX:InitiatingHeapOccupancyPercent=15";
+    // Compact object headers (JDK 24+ product flag) shave ~10% off heap
+    // overhead — nice bonus on an 8 GB machine when it is available.
+    if (javaVersion >= 25) flags += " -XX:+UseCompactObjectHeaders";
+    return flags;
 }
 
 static bool parse_maven_name(const std::string& lib_name, std::string& group_path,
@@ -641,9 +638,18 @@ static bool launch_impl(const std::string& nickname_raw,
                         const fs::path& mods_path,
                         const fs::path& argfile_dir,
                         const std::string& java_override,
-                        bool wait_for_exit) {
+                        bool wait_for_exit,
+                        const JavaLauncher::AuthInfo* auth = nullptr) {
 
-    const std::string nickname = sanitize_username(nickname_raw);
+    // Аккаунт: по умолчанию офлайн/локальный; при auth->microsoft —
+    // настоящая сессия Microsoft (accessToken + userType=msa + профильный UUID).
+    const bool ms_auth = (auth != nullptr) && auth->microsoft;
+    const std::string nickname = sanitize_username(
+        (ms_auth && !auth->name.empty()) ? auth->name : nickname_raw);
+    const std::string auth_uuid =
+        (ms_auth && !auth->uuid.empty()) ? auth->uuid : offline_uuid(nickname);
+    const std::string access_token = ms_auth ? auth->token : std::string("null");
+    const std::string user_type = ms_auth ? std::string("msa") : std::string("mojang");
 
     fs::path minecraft_dir = launcher_paths::shared_dir();
     fs::path versions_dir  = launcher_paths::shared_versions_dir();
@@ -981,15 +987,15 @@ static bool launch_impl(const std::string& nickname_raw,
         replace_all("${game_directory}", game_dir.string());
         replace_all("${assets_root}", assets_dir.string());
         replace_all("${assets_index_name}", assetIndex);
-        replace_all("${auth_uuid}", offline_uuid(nickname));
-        replace_all("${auth_access_token}", "null");
+        replace_all("${auth_uuid}", auth_uuid);
+        replace_all("${auth_access_token}", access_token);
         replace_all("${auth_xuid}", "0");
         replace_all("${clientid}", "0");
-        replace_all("${user_type}", "mojang");
+        replace_all("${user_type}", user_type);
         replace_all("${user_properties}", "{}");
         replace_all("${version_type}", "release");
-        replace_all("${launcher_name}", "CLauncher");
-        replace_all("${launcher_version}", "3.0");
+        replace_all("${launcher_name}", "[Murgi]");
+        replace_all("${launcher_version}", "1.0.4");
         replace_all("${library_directory}", launcher_paths::shared_libraries_dir().string());
         replace_all("${classpath_separator}", std::string(1, CLASSPATH_SEP));
         replace_all("${natives_directory}", natives_dir.string());
@@ -1038,8 +1044,8 @@ static bool launch_impl(const std::string& nickname_raw,
         while (flags >> f) jvm_args.push_back(f);
     }
     jvm_args.push_back("-Djava.library.path=" + natives_dir.string());
-    jvm_args.push_back("-Dminecraft.launcher.brand=CLauncher");
-    jvm_args.push_back("-Dminecraft.launcher.version=3.0");
+    jvm_args.push_back("-Dminecraft.launcher.brand=[Murgi]");
+    jvm_args.push_back("-Dminecraft.launcher.version=1.0.4");
     jvm_args.push_back("-Dfile.encoding=UTF-8");
     
     // Читаем arguments.jvm из JSON (сюда попадут -p, --add-modules, --add-opens от NeoForge)
@@ -1080,9 +1086,9 @@ static bool launch_impl(const std::string& nickname_raw,
         };
 
         add_default("--username", nickname);
-        add_default("--uuid", offline_uuid(nickname));
-        add_default("--accessToken", "null");
-        add_default("--userType", "mojang");
+        add_default("--uuid", auth_uuid);
+        add_default("--accessToken", access_token);
+        add_default("--userType", user_type);
         add_default("--clientId", "0");
         add_default("--xuid", "0");
         add_default("--version", version);
@@ -1260,11 +1266,12 @@ bool JavaLauncher::launch(const std::string& nickname_raw,
                        launcher_paths::minecraft_dir(), {}, wait_for_exit);
 }
 
-bool JavaLauncher::launch(const Instance& inst, bool wait_for_exit) {
+bool JavaLauncher::launch(const Instance& inst, bool wait_for_exit,
+                          const AuthInfo* auth) {
     return launch_impl(inst.nickname, inst.version_id, inst.mc_version,
                        inst.memory_mb, inst.game_dir(),
                        launcher_paths::shared_assets_dir(), inst.mods_dir(),
-                       inst.root_path, inst.java_path, wait_for_exit);
+                       inst.root_path, inst.java_path, wait_for_exit, auth);
 }
 
 void JavaLauncher::open_url(const std::string& url) {

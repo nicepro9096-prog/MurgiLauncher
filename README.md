@@ -1,34 +1,56 @@
-🇬🇧 English | 🇷🇺 [Русский](README_RU.md)
-
 <p align="center">
-  <img src="clauncher.png" alt="CLauncher" width="128" />
+  <img src="clauncher.png" alt="[Murgi]" width="128" />
 </p>
 
-<h1 align="center">CLauncher</h1>
+<h1 align="center">[Murgi]</h1>
 
 <p align="center">
-  A lightweight native Minecraft launcher for Linux and Windows built in C++20 with Dear ImGui and OpenGL.<br />
-  No ads, no telemetry, no store, and no account login required for local or offline profile-based play.
-</p>
-
----
-
-<p align="center">
-  <img width="49%" alt="CLauncher v1.0.4 Main Window" src="screenshots/interface_en.png" />
-  <img width="49%" alt="CLauncher v1.0.4 Settings Modal" src="screenshots/interface_en_settings.png" />
+  A lightweight personal Minecraft launcher fork of CLauncher, tuned for low-spec
+  laptops (dual-core CPU, integrated Intel HD graphics, 8 GB RAM).<br />
+  Offline/local accounts by default, optional Microsoft login, zero RAM usage
+  while the game runs, no ads, no telemetry, no store.
 </p>
 
 ---
 
-## Features
+## What's different in this fork
 
-- **Modloaders:** Supports **Vanilla**, **Fabric**, **Forge** (Legacy `< 1.13.0` and Modern `>= 1.13.0`), **Quilt**, and **NeoForge** with automatic vanilla installation and loader setup.
-- **Isolated Instances:** Each instance keeps its own game directory, mods, and resource packs while sharing common libraries, assets, and runtimes.
-- **Performance Mods:** One-checkbox installation of **Fabric API**, **Sodium**, **Lithium**, and **FerriteCore** via Modrinth on supported Minecraft versions (`1.16.4+` and `26.x`).
-- **Automatic Java & Bundled ZIP Extraction:** Downloads required Adoptium JRE runtimes and extracts archives directly with `miniz` (with path-traversal checks and POSIX permission preservation), without relying on external archive tools.
-- **Smart Downloads & Fast Launches:** Parallel downloads with SHA1 verification, size checks on cached files, and fast launching when a version is already installed and marked complete.
-- **Adaptive ImGui UI & Settings Modal:** Resizable window (`480x380` minimum) with content-aware height auto-fitting, a centered **Settings** modal (language and `512 MB`–`4096 MB` RAM allocation) opened from the gear icon, and **English / Russian** localization.
-- **Safe Game Launch & Logging:** Launches via `CreateProcessW` on Windows and `fork`/`execv` on POSIX with classpath deduplication, `@argfile` support on Java 9+, Log4Shell protection (`-Dlog4j2.formatMsgNoLookups=true` for `< 1.18.1`), and logs in `clauncher.log`.
+- **`[Murgi]` branding:** the window title, in-game launcher brand
+  (`-Dminecraft.launcher.brand=[Murgi]`), executable (`Murgi.exe`), log file
+  (`murgi.log`) and data directory (`%APPDATA%\Murgi` / `~/.murgi`) are all
+  renamed. The landing site, Discord button and other upstream promo bloat are
+  removed — there is no telemetry of any kind.
+- **Offline-first accounts:** local/offline account (nickname) is the default
+  and works with no internet login. An optional **Microsoft sign-in**
+  (device-code flow → Xbox Live → Minecraft Services) can be enabled per
+  profile in Settings; the launcher stores the session in
+  `launcher_settings.json` and renews the token automatically at launch.
+- **0 MB RAM while playing:** as soon as the Minecraft Java process starts
+  (and is confirmed alive), the launcher exits completely — the game keeps
+  running on its own. Relaunch the launcher whenever you need it.
+- **Default RAM: 3072 MB (3 GB)** — fits an 8 GB machine with room for the
+  OS and voice chat. Adjustable in Settings (512 MB – 4096 MB).
+- **Low-overhead G1GC JVM flags** injected by default, tuned for dual-core
+  CPUs and integrated graphics:
+
+  ```
+  -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50
+  -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC
+  -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20
+  -XX:InitiatingHeapOccupancyPercent=15
+  ```
+
+- **Ultra FPS Profile (one-click):** a single checkbox for Fabric instances
+  fetches **Sodium, Lithium, FerriteCore, ImmediatelyFast, Entity Culling**
+  (plus Fabric API) from Modrinth — mods with no build for the selected
+  Minecraft version are skipped instead of failing — and rewrites
+  `options.txt` for maximum FPS on Intel HD graphics:
+  render distance **6**, simulation distance **5**, **VSync off**,
+  smooth lighting **off**, particles **minimal**, entity shadows **off**.
+- **Fast startup & fast installs:** parallel file verification runs across a
+  thread pool, cached files are matched by size (no re-hashing), and a
+  verified-asset-index marker skips redundant asset checks entirely once the
+  cache is known good.
 
 ## Compatibility
 
@@ -39,22 +61,53 @@
 | **Forge** | `1.x` & `26.x` | Legacy (`< 1.13.0`) via Prism metadata; Modern (`>= 1.13.0`) via installer |
 | **Quilt** | `1.14.4+` & `26.x` | Profiles resolved via Quilt Meta v3 API |
 | **NeoForge** | `1.20.x`, `1.21` / `1.21.x` & `26.x` | Resolved from NeoForge Maven repository (`1.20.1` via `forge` artifact) |
-| **Performance Mods** | `1.16.4+` & `26.x` (Fabric) | Fabric API, Sodium, Lithium, FerriteCore |
+| **Ultra FPS pack** | `1.16.4+` & `26.x` (Fabric) | Sodium, Lithium, FerriteCore, ImmediatelyFast, Entity Culling |
 
 **System requirements:**
+- **Windows (`x64`):** Windows 10 or newer and **OpenGL 3.3 Core** or newer
+  (Intel HD Graphics 520 and similar iGPUs are supported).
 - **Linux (`x86_64`):** glibc 2.35+ and **OpenGL 3.3 Core** or newer.
-- **Windows (`x64`):** Windows 10 or newer and **OpenGL 3.3 Core** or newer.
 
 ## Downloads
 
-Prebuilt builds and release notes are available on the [Releases page](https://github.com/nur-cpp/CLauncher/releases):
+Every push builds Windows binaries automatically. Open the repository's
+**Actions → Build Windows (Murgi)** tab and download the latest artifact:
 
-- **Linux (`x86_64`):** Self-contained `CLauncher-x86_64.AppImage`.
-- **Windows (`x64`):** UCRT64 build with `CLauncher.exe`, required runtime DLLs, and `cacert.pem`.
+- **`Murgi-Windows-x64-standalone`** — a single self-contained `Murgi.exe`
+  (static build, no DLLs needed; falls back to the portable zip if the
+  static link ever fails).
+- **`Murgi-Windows-x64`** — portable zip with `Murgi.exe`, the required
+  runtime DLLs and `cacert.pem`.
+
+Unsigned binaries may trigger a SmartScreen warning on first launch
+(**More info** → **Run anyway**).
 
 ## Building
 
-CLauncher requires **C++20** and **CMake 3.20+** (fetches `miniz` automatically via `FetchContent`).
+Requires **C++20** and **CMake 3.20+** (fetches `miniz` automatically via `FetchContent`).
+
+### Windows (MSYS2 UCRT64)
+
+In the **MSYS2 UCRT64** terminal:
+```bash
+pacman -Syu
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+  mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-curl \
+  mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-glfw \
+  mingw-w64-ucrt-x86_64-nlohmann-json mingw-w64-ucrt-x86_64-pkgconf \
+  mingw-w64-ucrt-x86_64-ca-certificates
+```
+
+Build:
+```bash
+# Portable build (Murgi.exe + DLLs):
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+
+# Standalone single-file build (fully static):
+cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMURGI_STATIC_EXE=ON
+cmake --build build-static
+```
 
 ### Linux
 
@@ -86,53 +139,50 @@ sudo pacman -S --needed base-devel cmake git pkg-config unzip \
 
 Build and run:
 ```bash
-git clone https://github.com/nur-cpp/CLauncher.git
-cd CLauncher
+git clone https://github.com/nicepro9096-prog/MurgiLauncher.git
+cd MurgiLauncher
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
-./build/CLauncher
-```
-
-### Windows (MSYS2 UCRT64)
-
-In the **MSYS2 UCRT64** terminal:
-```bash
-pacman -Syu
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
-  mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-curl \
-  mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-glfw \
-  mingw-w64-ucrt-x86_64-nlohmann-json
-```
-
-Build:
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+./build/Murgi
 ```
 
 ## How It Works Under the Hood
 
-1. **MinecraftInstaller & Downloader:** Syncs with the Mojang manifest, verifies SHA1 checksums, checks cached file sizes, and downloads missing client, library, asset, and native files in parallel.
-2. **ModLoaders & ProcessRunner:** Installs **Fabric**, **Forge** (Legacy and Modern), **Quilt**, or **NeoForge** and runs external installers via `ProcessRunner` with log capture and timeouts.
-3. **JavaManager:** Resolves and downloads portable Adoptium JRE runtimes and extracts ZIP archives with `miniz`.
-4. **JavaLauncher:** Deduplicates classpath entries by `group/artifact:classifier` using version comparison, builds JVM and game arguments, and starts Minecraft.
+1. **MinecraftInstaller & Downloader:** syncs with the Mojang manifest,
+   verifies SHA1 checksums in parallel, matches cached files by size, skips
+   already-verified asset indexes, and downloads missing client, library,
+   asset and native files with a worker pool.
+2. **ModLoaders & ProcessRunner:** installs **Fabric**, **Forge** (Legacy and
+   Modern), **Quilt**, or **NeoForge** and runs external installers via
+   `ProcessRunner` with log capture and timeouts.
+3. **Ultra FPS profile:** downloads the Modrinth pack and merges the FPS
+   settings into the instance's `options.txt` on every launch.
+4. **JavaManager:** resolves and downloads portable Adoptium JRE runtimes and
+   extracts ZIP archives with `miniz`.
+5. **JavaLauncher:** deduplicates classpath entries, builds the JVM and game
+   arguments (G1GC profile, offline or Microsoft auth), starts Minecraft
+   detached, and the launcher process exits so the game gets the whole
+   machine.
 
 ## File Locations
 
-- **Linux:** `~/.clauncher/` (instances, shared cache, runtimes, settings) and `~/.clauncher/logs/clauncher.log`.
-- **Windows:** `%APPDATA%\CLauncher\` (instances, shared cache, runtimes, settings) and `%APPDATA%\CLauncher\logs\clauncher.log`.
+- **Windows:** `%APPDATA%\Murgi\` (instances, shared cache, runtimes,
+  settings) and `%APPDATA%\Murgi\logs\murgi.log`.
+- **Linux:** `~/.murgi/` and `~/.murgi/logs/murgi.log`.
+- **Game output:** `<data dir>\game.log` (written by the Java process).
 
 ## Known Limitations
 
-- Unsigned Windows binaries may trigger a SmartScreen or antivirus warning on first launch (**More info** -> **Run anyway**).
-- First-time installation of a version downloads thousands of asset files; subsequent launches are much faster due to local caching.
-- Nicknames are sanitized to safe ASCII characters (`A-Z`, `a-z`, `0-9`, `_`) for server and world file compatibility.
+- Unsigned Windows binaries may trigger a SmartScreen or antivirus warning on
+  first launch (**More info** → **Run anyway**).
+- First-time installation of a version downloads thousands of asset files;
+  subsequent launches are much faster due to local caching.
+- Nicknames are sanitized to safe ASCII characters (`A-Z`, `a-z`, `0-9`, `_`)
+  for server and world file compatibility.
+- The Microsoft session is stored in plain text in `launcher_settings.json`
+  (acceptable for a personal machine; delete the file to sign out everywhere).
 
-## Community & Support
-
-- **GitHub repository:** [https://github.com/nur-cpp/CLauncher](https://github.com/nur-cpp/CLauncher)
-- **Discord (DM / Friend Request):** `9815900423`
-  
 ## License [![License](https://img.shields.io/static/v1?label=License&message=GPL-3.0-or-later&logo=gnu&color=C4282D)](LICENSE)
 
-CLauncher is licensed under `GPL-3.0-or-later`. See the [LICENSE](LICENSE) file for the full text.
+Based on CLauncher, licensed under `GPL-3.0-or-later`. See the
+[LICENSE](LICENSE) file for the full text.

@@ -142,50 +142,66 @@ static float radio_item_width(const char* label) {
  
 static const L10n& l10n_en() {
     static const L10n L{
-                "CLauncher", "Language", "Nickname", "Version", "Mod Loader:",
-            "Performance mods: Sodium + Lithium + FerriteCore",
-        "Sodium — render FPS, Lithium — game logic/ticks,\nFerriteCore — memory usage.\nVersions are picked automatically for the selected Minecraft version.",
+                "[Murgi]", "Language", "Nickname", "Version", "Mod Loader:",
+            "Ultra FPS Profile (one-click)",
+        "Full Fabric performance pack from Modrinth: Sodium, Lithium,\nFerriteCore, ImmediatelyFast, Entity Culling (+ Fabric API).\nAlso rewrites options.txt on every launch for maximum FPS on\nIntel/integrated GPUs: render distance 6, simulation distance 5,\nVSync off, smooth lighting off, particles minimal, entity shadows off.",
              "Mods require the Fabric loader (select it above)",
          "Vanilla Minecraft cannot load mods.\nSwitch Mod Loader to Fabric to enable mods.",
               "My Mods", "Mods folder for this Fabric version.\nDrop your .jar files here — they load on launch.\nEach Minecraft version has its own folder — no mod conflicts.",
          "Fabric for %s is not installed yet — press Play first", "Resource Packs",
                  "Shared resource packs folder (~/.minecraft/resourcepacks).\nDownload a resource pack .zip and put it here —\nit will appear in the in-game resource pack list.",
-          "Memory allocation:", "Selected: %d MB", "Play", "Report bug on Discord", "Ready", "Preparing...",
+          "Memory allocation:", "Selected: %d MB", "Play", "Ready", "Preparing...",
            "Installing Vanilla %s...", "Installing Fabric for %s...", "Fabric installed: %s",
-               "Installation failed: %s", "Installing Sodium / Lithium / FerriteCore...",
+               "Installation failed: %s", "Installing Ultra FPS mod pack...",
                   "Mods failed (see terminal), launching without them", "Launching %s...",
          "Game launched!", "Launch failed! Check the terminal.",
           "TTF font not found - Russian UI would show question marks (staying English)",
          "Invalid characters removed (A-Z, a-z, 0-9, _ only)",
          "Failed to load versions. Check your internet connection.",
-         "The version list is empty. Click Reload to retry.\nIf the problem persists, see clauncher.log.\nOn Windows, make sure cacert.pem is next to the .exe.",
+         "The version list is empty. Click Reload to retry.\nIf the problem persists, see murgi.log.\nOn Windows, make sure cacert.pem is next to the .exe.",
          "Reload", "Loading versions...", "(%.2f MB/s)", "— %d:%02d left", "checking...",
          "Settings", "Close",
+         "Account:", "Offline (local)", "Microsoft",
+         "Sign in with Microsoft", "Sign out",
+         "Open %s and enter this code: %s",
+         "Waiting for approval in the browser...",
+         "Signed in as %s",
+         "Microsoft sign-in failed: %s",
+         "Sign in with Microsoft in Settings first",
+         "Microsoft session expired — sign in again",
     };
     return L;
 }
  
 static const L10n& l10n_ru() {
     static const L10n L{
-                "CЛаунчер", "Язык", "Никнейм", "Версия", "Загрузчик модов:",
-            "Оптимизация: Sodium + Lithium + FerriteCore",
-        "Sodium — FPS рендера, Lithium — игровая логика/тики,\nFerriteCore — потребление памяти.\nВерсии подбираются автоматически под выбранную версию Minecraft.",
+                "[Murgi]", "Язык", "Никнейм", "Версия", "Загрузчик модов:",
+            "Ultra FPS Profile (в один клик)",
+        "Полный пакет оптимизации Fabric с Modrinth: Sodium, Lithium,\nFerriteCore, ImmediatelyFast, Entity Culling (+ Fabric API).\nКаждый запуск переписывает options.txt под максимум FPS на\nвстроенной графике: рендер 6, симуляция 5, VSync выключен,\nплавное освещение выкл., частицы минимум, тени сущностей выкл.",
              "Моды требуют загрузчик Fabric (выберите выше)",
          "Ванильный Minecraft не умеет загружать моды.\nПереключите Mod Loader на Fabric.",
               "Мои моды", "Папка модов этой Fabric-версии.\nКидайте сюда свои .jar — они загрузятся при запуске.\nУ каждой версии своя папка — моды не конфликтуют.",
          "Fabric для %s ещё не установлена — сначала нажмите Play", "Ресурспаки",
                  "Общая папка ресурспаков (~/.minecraft/resourcepacks).\nСкачайте .zip ресурспака и положите сюда —\nон появится в списке в настройках игры.",
-          "Выделение памяти:", "Выбрано: %d МБ", "Играть", "Сообщить об ошибке в Discord", "Готов к запуску", "Подготовка...",
+          "Выделение памяти:", "Выбрано: %d МБ", "Играть", "Готов к запуску", "Подготовка...",
            "Установка Vanilla %s...", "Установка Fabric для %s...", "Fabric установлена: %s",
-               "Ошибка установки: %s", "Установка Sodium / Lithium / FerriteCore...",
+               "Ошибка установки: %s", "Установка пакета Ultra FPS...",
                   "Моды не установились (см. терминал), запускаю без них", "Запуск %s...",
          "Игра запущена!", "Ошибка запуска! Проверьте терминал.",
           "Не найден TTF-шрифт — русский интерфейс покажет вопросики (остаюсь на английском)",
          "Убраны недопустимые символы (только A-Z, a-z, 0-9, _)",
          "Не удалось загрузить список версий. Проверьте подключение к интернету.",
-         "Список версий пуст. Нажмите Reload, чтобы повторить.\nЕсли проблема повторяется — смотрите clauncher.log.\nНа Windows убедитесь, что cacert.pem лежит рядом с .exe.",
+         "Список версий пуст. Нажмите Reload, чтобы повторить.\nЕсли проблема повторяется — смотрите murgi.log.\nНа Windows убедитесь, что cacert.pem лежит рядом с .exe.",
          "Обновить", "Загрузка версий...", "(%.2f МБ/с)", "— осталось %d:%02d", "проверка...",
          "Настройки", "Закрыть",
+         "Аккаунт:", "Офлайн (локальный)", "Microsoft",
+         "Войти через Microsoft", "Выйти",
+         "Откройте %s и введите код: %s",
+         "Ожидание подтверждения в браузере...",
+         "Вы вошли как %s",
+         "Ошибка входа Microsoft: %s",
+         "Сначала войдите через Microsoft в Настройках",
+         "Сессия Microsoft истекла — войдите снова",
     };
     return L;
 }
@@ -236,6 +252,8 @@ Launcher::Launcher() {
  
 Launcher::~Launcher() {
     MinecraftInstaller::request_cancel();
+    msa_cancel_ = true;
+    if (msa_thread_.joinable()) msa_thread_.join();
     if (reload_thread_.joinable()) reload_thread_.join();
     if (worker_.joinable()) worker_.join();
     g_active_launcher = nullptr;
@@ -258,7 +276,7 @@ void Launcher::init() {
 #endif
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-    window_ = glfwCreateWindow(700, 550, "CLauncher 1.0.4", nullptr, nullptr);
+    window_ = glfwCreateWindow(700, 550, "[Murgi]", nullptr, nullptr);
     if (!window_) throw std::runtime_error("GLFW window creation failed");
     // Нижняя граница — чтобы элементы не наезжали друг на друга; сверху
     // ограничений нет, высота подстраивается под содержимое по мере
@@ -477,8 +495,22 @@ bool Launcher::load_settings() {
             if (clean.empty()) clean = "Steve";
         }
         std::snprintf(nickname_buf_, sizeof(nickname_buf_), "%s", clean.c_str());
-        memory_index_ = std::clamp(j.value("memory_index", 1), 0, RAM_OPTIONS_COUNT - 1);
+        // Default 3 = 3072 MB (3 GB) — the low-spec profile.
+        memory_index_ = std::clamp(j.value("memory_index", 3), 0, RAM_OPTIONS_COUNT - 1);
         config_.selected_version = j.value("selected_version", std::string());
+        config_.account_type = j.value("account_type", 0) == 1 ? 1 : 0;
+        ultra_fps_checked_ = j.value("ultra_fps", true);
+        if (j.contains("ms") && j["ms"].is_object()) {
+            const json& m = j["ms"];
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            ms_session_.refresh_token = m.value("refresh_token", std::string());
+            ms_session_.mc_token = m.value("mc_token", std::string());
+            ms_session_.mc_expires_at = m.value("mc_expires_at", static_cast<long long>(0));
+            ms_session_.uuid = m.value("uuid", std::string());
+            ms_session_.name = m.value("name", std::string());
+            ms_signed_in_ = !ms_session_.refresh_token.empty() &&
+                            !ms_session_.name.empty();
+        }
         const int saved_loader = j.value("mod_loader", 0);
         if (saved_loader == static_cast<int>(ModLoader::Fabric) ||
             saved_loader == static_cast<int>(ModLoader::NeoForge) ||
@@ -526,6 +558,7 @@ void Launcher::reload_versions() {
 }
  
 void Launcher::save_settings() const {
+    std::lock_guard<std::mutex> sk(settings_mutex_);
     try {
         json j;
         j["lang"] = (lang_ == UiLang::Ru) ? "ru" : "en";
@@ -533,6 +566,20 @@ void Launcher::save_settings() const {
         j["memory_index"] = memory_index_;
         j["selected_version"] = config_.selected_version;
         j["mod_loader"]       = static_cast<int>(preferred_mod_loader_);
+        j["account_type"]     = config_.account_type;
+        j["ultra_fps"]        = ultra_fps_checked_;
+        {
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            if (ms_signed_in_ && !ms_session_.refresh_token.empty()) {
+                j["ms"]["refresh_token"]  = ms_session_.refresh_token;
+                j["ms"]["mc_token"]       = ms_session_.mc_token;
+                j["ms"]["mc_expires_at"]  = ms_session_.mc_expires_at;
+                j["ms"]["uuid"]           = ms_session_.uuid;
+                j["ms"]["name"]           = ms_session_.name;
+            } else {
+                j["ms"] = nullptr;
+            }
+        }
         fs::create_directories(settings_path().parent_path());
         std::ofstream f(settings_path());
         f << j.dump(2);
@@ -606,6 +653,76 @@ void Launcher::draw_ui() {
         }
 
         ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        // ── Account: offline/local by default, Microsoft optional ──────────
+        ImGui::TextUnformatted(L.account.c_str());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        {
+            int cur_acc = config_.account_type == 1 ? 1 : 0;
+            if (ImGui::BeginCombo("##account_combo",
+                                  cur_acc == 1 ? L.account_microsoft.c_str()
+                                               : L.account_offline.c_str())) {
+                if (ImGui::Selectable(L.account_offline.c_str(), cur_acc == 0)) {
+                    config_.account_type = 0;
+                    save_settings();
+                }
+                if (cur_acc == 0) ImGui::SetItemDefaultFocus();
+                if (ImGui::Selectable(L.account_microsoft.c_str(), cur_acc == 1)) {
+                    config_.account_type = 1;
+                    save_settings();
+                }
+                if (cur_acc == 1) ImGui::SetItemDefaultFocus();
+                ImGui::EndCombo();
+            }
+        }
+        if (config_.account_type == 1) {
+            int st = msa_state_.load();
+            bool signed_in = false;
+            std::string signed_name;
+            {
+                std::lock_guard<std::mutex> lk(msa_mutex_);
+                signed_in = ms_signed_in_;
+                signed_name = ms_session_.name;
+            }
+            if (signed_in) {
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), L.ms_signed_in_fmt.c_str(),
+                              signed_name.c_str());
+                ImGui::TextWrapped("%s", buf);
+                if (ImGui::Button(L.sign_out.c_str())) sign_out_microsoft();
+            } else if (st == 1) {
+                std::string msg;
+                {
+                    std::lock_guard<std::mutex> lk(msa_mutex_);
+                    msg = msa_message_;
+                }
+                ImGui::TextWrapped("%s", msg.c_str());
+                ImGui::TextDisabled("%s", L.ms_waiting.c_str());
+                if (ImGui::Button("Cancel")) cancel_microsoft_sign_in();
+            } else {
+                if (st == 3) {
+                    std::string msg;
+                    {
+                        std::lock_guard<std::mutex> lk(msa_mutex_);
+                        msg = msa_message_;
+                    }
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf), L.ms_error_fmt.c_str(), msg.c_str());
+                    ImGui::PushStyleColor(ImGuiCol_Text,
+                                          ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+                    ImGui::TextWrapped("%s", buf);
+                    ImGui::PopStyleColor();
+                }
+                if (ImGui::Button(L.sign_in_ms.c_str(), ImVec2(-FLT_MIN, 0)))
+                    start_microsoft_sign_in();
+            }
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
         ImGui::TextUnformatted(L.memory_alloc.c_str());
         // Радиокнопки переносятся по строкам сами, если не помещаются.
         static const char* kRamText[RAM_OPTIONS_COUNT] = {
@@ -637,12 +754,6 @@ void Launcher::draw_ui() {
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button(L.discord.c_str(), ImVec2(-FLT_MIN, 0))) {
-            JavaLauncher::open_url(config_.discord_url);
-        }
-
-        ImGui::Spacing();
-        ImGui::Separator();
         if (ImGui::Button(L.close.c_str(), ImVec2(-FLT_MIN, 0)))
             ImGui::CloseCurrentPopup();
         // Реальная высота содержимого модалки — чтобы окно лаунчера могло
@@ -746,7 +857,7 @@ void Launcher::draw_ui() {
             ImGui::Checkbox("Delete permanently (skip trash)", &permanent_delete);
 
             if (!permanent_delete) {
-                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Instance will be moved to ~/.clauncher/trash/");
+                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Instance will be moved to ~/.murgi/trash/");
             } else {
                 ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "WARNING: All mods and saves will be permanently deleted!");
             }
@@ -912,7 +1023,7 @@ void Launcher::draw_ui() {
  
     if (fabric_ok && config_.mod_loader == ModLoader::Fabric &&
         MinecraftInstaller::supportsPerformanceMods(config_.selected_version)) {
-        ImGui::Checkbox(L.perf_mods.c_str(), &perf_mods_checked_);
+        ImGui::Checkbox(L.perf_mods.c_str(), &ultra_fps_checked_);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.perf_mods_tip.c_str());
     }
  
@@ -1158,7 +1269,7 @@ void Launcher::handle_play_button() {
  
     Config cfg = config_;
     bool install_mods = (config_.mod_loader == ModLoader::Fabric) &&
-                        perf_mods_checked_ &&
+                        ultra_fps_checked_ &&
                         MinecraftInstaller::supportsPerformanceMods(config_.selected_version);
     const L10n* L = &tr();
  
@@ -1185,7 +1296,21 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
     }
     const std::string mc_version = cfg.selected_version;
     std::string launch_version = mc_version;
- 
+
+    // Account: offline/local by default; a Microsoft session must be valid.
+    // Resolved up-front (before the slow install) so a broken session fails
+    // fast with a clear message.
+    JavaLauncher::AuthInfo auth;
+    const bool use_ms_auth = (cfg.account_type == 1);
+    if (use_ms_auth) {
+        std::string auth_msg;
+        if (!prepare_launch_auth(auth, auth_msg)) {
+            set_status(auth_msg, 0.0f);
+            is_working = false;
+            return;
+        }
+    }
+
     bool install_ok = false;
  
     if (cfg.mod_loader == ModLoader::Vanilla) {
@@ -1257,21 +1382,26 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
     }
     set_status(sfmt(L.launching, launch_version), 0.95f);
 
-    hide_window_requested_ = true;
-
     if (MinecraftInstaller::is_cancelled()) {
         is_working = false;
         return;
     }
+
+    hide_window_requested_ = true;
+
     inst->version_id = launch_version;
     inst->save();
-    bool launched = JavaLauncher::launch(*inst, /*wait_for_exit=*/true);
-
-    show_window_requested_ = true;
+    // Detached launch: the launcher waits only long enough to know the Java
+    // process really started, then exits completely — 0 MB of RAM while the
+    // game runs. On failure the window comes back with the error.
+    bool launched = JavaLauncher::launch(*inst, /*wait_for_exit=*/false,
+                                         use_ms_auth ? &auth : nullptr);
 
     if (launched) {
-        set_status(L.ready, 0.0f);
+        LOG_INFO("Minecraft is running — exiting [Murgi] to free all RAM");
+        should_close_ = true;
     } else {
+        show_window_requested_ = true;
         set_status(L.launch_failed, 0.0f);
     }
     is_working = false;
@@ -1288,4 +1418,135 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
  
 bool Launcher::should_close() const {
     return should_close_;
+}
+
+// ── Microsoft account (device-code sign-in) ────────────────────────────────
+
+void Launcher::start_microsoft_sign_in() {
+    if (msa_state_.load() == 1) return;
+    if (msa_thread_.joinable()) msa_thread_.join();
+    msa_cancel_ = false;
+    msa_state_ = 1;
+    {
+        std::lock_guard<std::mutex> lk(msa_mutex_);
+        msa_message_.clear();
+    }
+    const std::string code_fmt = tr().ms_code_fmt;
+    LOG_INFO("Microsoft sign-in: requesting device code");
+
+    msa_thread_ = std::thread([this, code_fmt] {
+        msa::DeviceCode dc;
+        std::string err;
+        if (!msa::start_device_code(dc, err)) {
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            msa_message_ = err;
+            msa_state_ = 3;
+            return;
+        }
+        {
+            char buf[320];
+            std::snprintf(buf, sizeof(buf), code_fmt.c_str(),
+                          dc.verify_url.c_str(), dc.user_code.c_str());
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            msa_message_ = buf;
+        }
+        JavaLauncher::open_url(dc.verify_url);
+
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(dc.expires_in);
+        const int interval = std::max(3, dc.interval);
+        while (!msa_cancel_ &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::seconds(interval));
+            if (msa_cancel_) break;
+            msa::Session sess;
+            const msa::PollStatus st = msa::poll_device_code(dc, sess, err);
+            if (st == msa::PollStatus::Pending) continue;
+            if (msa_cancel_) break;
+            if (st == msa::PollStatus::Success) {
+                {
+                    std::lock_guard<std::mutex> lk(msa_mutex_);
+                    ms_session_ = std::move(sess);
+                    ms_signed_in_ = true;
+                    const std::string clean = sanitize_nickname(ms_session_.name);
+                    if (!clean.empty())
+                        std::snprintf(nickname_buf_, sizeof(nickname_buf_), "%s",
+                                      clean.c_str());
+                    msa_message_.clear();
+                }
+                msa_state_ = 2;
+            } else {
+                {
+                    std::lock_guard<std::mutex> lk(msa_mutex_);
+                    msa_message_ = err;
+                }
+                msa_state_ = 3;
+            }
+            break;
+        }
+        if (msa_state_.load() == 1) {
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            if (msa_cancel_) {
+                msa_message_.clear();
+                msa_state_ = 0;
+            } else {
+                msa_message_ = "the device code expired — try again";
+                msa_state_ = 3;
+            }
+        }
+        save_settings();
+    });
+}
+
+void Launcher::cancel_microsoft_sign_in() {
+    msa_cancel_ = true;
+    msa_state_ = 0;
+    std::lock_guard<std::mutex> lk(msa_mutex_);
+    msa_message_.clear();
+}
+
+void Launcher::sign_out_microsoft() {
+    msa_cancel_ = true;
+    if (msa_thread_.joinable()) msa_thread_.join();
+    {
+        std::lock_guard<std::mutex> lk(msa_mutex_);
+        ms_session_ = msa::Session{};
+        ms_signed_in_ = false;
+    }
+    msa_state_ = 0;
+    save_settings();
+    LOG_INFO("Microsoft account signed out");
+}
+
+bool Launcher::prepare_launch_auth(JavaLauncher::AuthInfo& auth,
+                                   std::string& msg) {
+    msa::Session session;
+    {
+        std::lock_guard<std::mutex> lk(msa_mutex_);
+        if (!ms_signed_in_) {
+            msg = tr().auth_required;
+            return false;
+        }
+        session = ms_session_;
+    }
+    if (!msa::mc_token_valid(session)) {
+        LOG_INFO("Microsoft token expired — refreshing");
+        std::string err;
+        if (!msa::refresh_session(session, err)) {
+            LOG_WARN("Microsoft session refresh failed: " << err);
+            msg = tr().auth_expired;
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            ms_session_ = session;
+        }
+        save_settings();
+    }
+    auth.microsoft = true;
+    auth.token = session.mc_token;
+    auth.user_type = "msa";
+    auth.uuid = session.uuid;
+    auth.name = session.name;
+    return true;
 }

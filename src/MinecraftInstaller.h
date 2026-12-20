@@ -38,7 +38,8 @@ namespace MinecraftInstaller
     bool installPerformanceMods(const std::filesystem::path& game_dir,
                                 const std::string& mc_version);
 
-    // Sodium / Lithium / FerriteCore существуют только для Minecraft 1.16.4+.
+    // Ultra FPS pack (Sodium / Lithium / FerriteCore / ImmediatelyFast /
+    // Entity Culling) существует только для Minecraft 1.16.4+.
     // Ниже этой версии моды не показываются в UI и не устанавливаются.
     bool supportsPerformanceMods(const std::string& mc_version);
     std::string findFabricDir(const std::string& mc_version);

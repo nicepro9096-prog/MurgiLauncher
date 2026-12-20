@@ -37,7 +37,7 @@ bool Instance::load(const std::filesystem::path& path) {
         mc_version = j.value("mc_version", "");
         version_id = j.value("version_id", mc_version);
         mod_loader = modloader_from_str(j.value("mod_loader", "vanilla"));
-        memory_mb  = j.value("memory_mb", 2048);
+        memory_mb  = j.value("memory_mb", 3072);
         java_path  = j.value("java_path", "");
         nickname   = j.value("nickname", "");
     } catch (const std::exception& e) {

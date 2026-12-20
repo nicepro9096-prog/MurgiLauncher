@@ -79,9 +79,9 @@ inline std::filesystem::path minecraft_dir() {
 
 inline std::filesystem::path launcher_dir() {
 #ifdef _WIN32
-    return appdata_dir() / "CLauncher";
+    return appdata_dir() / "Murgi";
 #else
-    return home_dir() / ".clauncher";
+    return home_dir() / ".murgi";
 #endif
 }
 

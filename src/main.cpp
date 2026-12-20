@@ -24,8 +24,8 @@ int main(int argc, char** argv) {
         LOG_WARN("Another instance is already running — exiting");
 #ifdef _WIN32
         MessageBoxW(nullptr,
-                    L"CLauncher уже запущен.", // Убедись, что файл сохранен в UTF-16 или используй u8"..." 
-                    L"CLauncher",
+                    L"[Murgi] is already running.",
+                    L"[Murgi]",
                     MB_OK | MB_ICONINFORMATION);
 #endif
         return 0;
