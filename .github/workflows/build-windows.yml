@@ -11,9 +11,12 @@ name: Build Windows (Murgi)
 #     (always produced, guaranteed fallback).
 on:
   push:
-    branches:
-      - '**'
+    branches-ignore:
+      - 'ci-logs'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -81,7 +84,9 @@ jobs:
           set -e
           if [ "$rc" -ne 0 ]; then
             echo "Static build failed (exit $rc) — falling back to the portable zip."
-            tail -n 40 build-static.log | while IFS= read -r l; do echo "::warning::$l"; done
+            tr '\r' '\n' < build-static.log > build-static.norm.log
+            grep -i -E "error|failed|fatal|undefined|cannot" build-static.norm.log | head -n 40 | while IFS= read -r l; do echo "::warning::static: $l"; done || true
+            tail -n 30 build-static.norm.log | while IFS= read -r l; do echo "::warning::static-tail: $l"; done || true
             exit "$rc"
           fi
 
@@ -130,8 +135,11 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -ne 0 ]; then
-            echo "::error::Dynamic build failed (exit $rc). Last lines of build.log:"
-            tail -n 40 build.log | while IFS= read -r l; do echo "::error::$l"; done
+            tr '\r' '\n' < build.log > build.norm.log
+            echo "::error::Dynamic build failed (exit $rc). Error-like lines:"
+            grep -i -E "error|failed|fatal|undefined|cannot" build.norm.log | head -n 40 | while IFS= read -r l; do echo "::error::dyn: $l"; done || true
+            echo "::error::Dynamic build tail:"
+            tail -n 30 build.norm.log | while IFS= read -r l; do echo "::error::dyn-tail: $l"; done || true
             exit "$rc"
           fi
 
@@ -170,3 +178,21 @@ jobs:
         with:
           name: Murgi-Windows-x64
           path: release/
+
+      # Failure channel: push the raw build logs to the ci-logs branch so
+      # they can be inspected with a plain `git fetch` (Actions log storage
+      # is not reachable from every environment).
+      - name: Push build logs to ci-logs branch
+        if: failure()
+        run: |
+          set +e
+          mkdir -p ci-logs
+          cp build-static.log "ci-logs/static-${GITHUB_RUN_ID}.log" 2>/dev/null
+          cp build.log "ci-logs/dynamic-${GITHUB_RUN_ID}.log" 2>/dev/null
+          cp build-static.norm.log "ci-logs/static-${GITHUB_RUN_ID}.norm.log" 2>/dev/null
+          cp build.norm.log "ci-logs/dynamic-${GITHUB_RUN_ID}.norm.log" 2>/dev/null
+          git config user.name "ci-logs"
+          git config user.email "ci-logs@localhost"
+          git add -f ci-logs
+          git commit -m "ci logs for run ${GITHUB_RUN_ID}" || exit 0
+          git push -f origin HEAD:refs/heads/ci-logs
