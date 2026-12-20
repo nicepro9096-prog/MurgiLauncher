@@ -627,8 +627,9 @@ namespace downloader {
 // Radeon iGPU, ...). Applied on every launch while the profile is enabled,
 // so in-game tweaks to these keys are re-enforced. Unknown keys are ignored
 // by Minecraft, so both the modern and the pre-1.13 particle key are written.
+// extreme_potato adds the aggressive extras (mipmap levels 0).
 namespace {
-bool apply_ultra_fps_options(const fs::path& game_dir) {
+bool apply_ultra_fps_options(const fs::path& game_dir, bool extreme_potato) {
     fs::path opts = game_dir / "options.txt";
     std::vector<std::string> lines;
     std::map<std::string, size_t> index;
@@ -660,6 +661,8 @@ bool apply_ultra_fps_options(const fs::path& game_dir) {
     set_kv("particles", "2");          // 0=all, 1=decreased, 2=minimal
     set_kv("particleSetting", "2");    // same option on older versions
     set_kv("entityShadows", "false");  // no entity shadows
+    if (extreme_potato)
+        set_kv("mipmapLevels", "0");   // no mipmaps — big iGPU texture savings
 
     std::error_code ec;
     fs::create_directories(game_dir, ec);
@@ -673,13 +676,23 @@ bool apply_ultra_fps_options(const fs::path& game_dir) {
         LOG_ERROR("Failed writing " << opts.string());
         return false;
     }
-    LOG_INFO("Ultra FPS options applied: " << opts.string());
+    LOG_INFO((extreme_potato ? "Extreme Potato options applied: "
+                             : "Ultra FPS options applied: ")
+             << opts.string());
     return true;
 }
 } // namespace
 
+// Public wrapper: applies the FPS options profile without installing mods
+// (used when Extreme Potato is enabled on vanilla / unsupported versions).
+void MinecraftInstaller::apply_fps_options(const fs::path& game_dir,
+                                           bool extreme_potato) {
+    apply_ultra_fps_options(game_dir, extreme_potato);
+}
+
 // Вне namespace downloader
-bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const std::string& mc_version) {
+bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const std::string& mc_version,
+                                                bool extreme_potato) {
     if (!MinecraftInstaller::supportsPerformanceMods(mc_version)) { LOG_INFO("Ultra FPS pack skipped: no performance mods exist for Minecraft " << mc_version); return true; }
     MinecraftInstaller::g_cancel_requested.store(false);
     downloader::reset_speed_state();
@@ -691,6 +704,9 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         if (fs::exists(manifest_path)) { try { std::ifstream mf(manifest_path); mf >> manifest; } catch (...) { manifest = json::object(); } }
         // [Murgi] Ultra FPS profile: full Fabric performance pack fetched
         // from Modrinth (Fabric API is the library the pack depends on).
+        // Every entry is version-matched per Minecraft version + Fabric
+        // loader; a mod without a build for this version is skipped (and
+        // its stale jar removed) instead of failing the whole pack.
         const std::pair<std::string, std::string> mods[] = {
             {"Fabric API", "fabric-api"},
             {"Sodium", "sodium"},
@@ -698,6 +714,11 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
             {"FerriteCore", "ferrite-core"},
             {"ImmediatelyFast", "immediatelyfast"},
             {"Entity Culling", "entityculling"},
+            {"ModernFix", "modernfix"},
+            {"BadOptimizations", "badoptimizations"},
+            {"More Culling", "moreculling"},
+            {"Noisium", "noisium"},
+            {"Dynamic FPS", "dynamicfps"},
         };
         std::vector<downloader::DownloadItem> items;
         json new_manifest = json::object();
@@ -743,9 +764,11 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         if (!downloader::parallel_download(std::move(items), "Mods", 16, 45, 95)) return false;
         std::ofstream mf(manifest_path); mf << new_manifest.dump(2);
         // [Murgi] Apply the video-settings profile alongside the mods.
-        apply_ultra_fps_options(game_dir);
+        apply_ultra_fps_options(game_dir, extreme_potato);
         LOG_INFO("Ultra FPS profile installed: Fabric API, Sodium, Lithium, "
-                 "FerriteCore, ImmediatelyFast, Entity Culling + options.txt");
+                 "FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, "
+                 "BadOptimizations, More Culling, Noisium, Dynamic FPS "
+                 "+ options.txt");
         return true;
     } catch (const std::exception& e) { LOG_ERROR("Mods install error: " << e.what()); return false; }
 }

@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-// Microsoft account sign-in (device-code flow) for [Murgi].
+// Microsoft account sign-in (device-code flow) for Murgi Launcher.
 //
 // Flow: Microsoft device code -> Xbox Live -> XSTS -> Minecraft Services
 // -> Mojang profile. The resulting Minecraft Services token is passed to

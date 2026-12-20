@@ -33,7 +33,19 @@ struct L10n {
     std::string sign_in_ms, sign_out;
     std::string ms_code_fmt, ms_waiting, ms_signed_in_fmt, ms_error_fmt;
     std::string auth_required, auth_expired;
+    // ── Pages & polish (sidebar layout) ──
+    std::string tab_play, tab_versions, tab_fps, tab_console;
+    std::string search_versions, no_version_results;
+    std::string filter_all, filter_releases, filter_snapshots, filter_old, filter_fabric;
+    std::string badge_release, badge_snapshot, badge_old;
+    std::string console_source, console_src_launcher, console_src_game;
+    std::string console_reload, console_autoscroll, console_empty;
+    std::string extreme_potato, extreme_tip;
+    std::string fps_pack_note, ms_manage;
 };
+
+// Left-sidebar pages of the launcher window.
+enum class UiPage { Play = 0, Versions, Fps, Console, Settings };
 
 class Launcher {
 public:
@@ -43,6 +55,7 @@ public:
         int memory_mb = 3072;                 // 3 GB — default for low-spec PCs
         ModLoader mod_loader = ModLoader::Vanilla;
         int account_type = 0;                 // 0 = offline/local (default), 1 = Microsoft
+        bool extreme_potato = false;          // Extreme Potato / Max FPS preset
     };
 
     Launcher();
@@ -99,7 +112,27 @@ private:
 
 
     bool ultra_fps_checked_ = true;
+    bool extreme_potato_ = false;             // Settings toggle (Extreme Potato / Max FPS)
     ModLoader preferred_mod_loader_ = ModLoader::Vanilla;
+
+    // ── UI pages / polish ───────────────────────────────────────────────
+    UiPage page_ = UiPage::Play;
+    bool ui_anim_active_ = false;            // an eased animation is still settling (idle-CPU gate)
+    std::string font_path_;                  // chosen UI font (rebuilt on DPI change)
+    float font_scale_ = 1.0f;                // content scale the font was built at
+
+    // Versions & Snapshots browser
+    struct VbEntry { std::string id; int type; };  // type: 0 release, 1 snapshot, 2 old beta/alpha
+    std::vector<VbEntry> vb_list_;
+    bool vb_dirty_ = true;
+    char vb_search_[64] = {};
+    int vb_filter_ = 0;                      // 0 All, 1 Releases, 2 Snapshots, 3 Old, 4 Fabric
+
+    // Live console (tails launcher log / game.log)
+    std::vector<std::string> console_lines_;
+    int console_src_ = 0;                    // 0 = launcher log, 1 = game output
+    double console_last_read_ = -1.0;
+    bool console_autoscroll_ = true;
 
 
     int invalid_nick_drops_ = 0;
@@ -108,7 +141,7 @@ private:
     char nickname_buf_[32] = "Steve";
 
     struct GLFWwindow* window_ = nullptr;
-    unsigned int clear_color_ = 0x1e1e2e;
+    unsigned int clear_color_ = 0x161312;    // theme background #121316 (r|(g<<8)|(b<<16))
 
     // Флаг Reload: чтобы не подвисал UI, версии докачиваются в фоновом потоке.
     // Результат переносится в release_versions_ только в render() (главный поток).
@@ -135,8 +168,17 @@ private:
     // Готовит auth для запуска; false + msg = нельзя запускать.
     bool prepare_launch_auth(JavaLauncher::AuthInfo& auth, std::string& msg);
 
-    void setup_imgui();
+    void setup_imgui(float dpi_scale);
+    void rebuild_font(float dpi_scale);
+    void handle_content_scale(float sx, float sy);
     void draw_ui();
+    void draw_play_page(const L10n& L);
+    void draw_versions_page(const L10n& L);
+    void draw_fps_page(const L10n& L);
+    void draw_console_page(const L10n& L);
+    void draw_settings_page(const L10n& L);
+    void vb_rebuild();
+    void console_read();
     void handle_play_button();
     void play_worker(Config cfg, bool install_mods, const L10n& L);
 };

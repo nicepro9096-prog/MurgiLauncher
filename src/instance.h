@@ -17,6 +17,9 @@ public:
     int         memory_mb   = 3072;             // 3 GB — default low-spec profile
     std::string java_path;               // пусто = авто
     std::string nickname;
+    // Transient: set by the launcher from the global Extreme Potato setting
+    // right before launch; NOT serialized into instance.json.
+    bool        extreme_potato = false;
 
     // Производные пути (gameDir изолирован)
     std::filesystem::path game_dir()            const { return root_path / ".minecraft"; }
