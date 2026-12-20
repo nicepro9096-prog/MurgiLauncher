@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -186,7 +187,7 @@ namespace downloader {
             if (!file) { curl_easy_cleanup(curl); set_install_error("Failed to open " + path.string()); return false; }
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -220,7 +221,7 @@ namespace downloader {
         std::string data;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.4");
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_string_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
@@ -297,7 +298,7 @@ namespace downloader {
             apply_tls(curl);
             curl_easy_setopt(curl, CURLOPT_URL, it.url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CLauncher/1.0.3");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -351,19 +352,63 @@ namespace downloader {
         if (items.empty()) return true;
         ensure_curl_global();
         std::vector<DownloadItem> todo;
+        std::vector<DownloadItem> to_verify;
         todo.reserve(items.size());
         for (auto& it : items) {
             if (MinecraftInstaller::is_cancelled()) { set_install_error("Cancelled by user"); return false; }
-            bool cached = false;
-            if (fs::exists(it.dest)) {
-                if (it.size > 0) {
-                    std::error_code ec;
-                    cached = (fs::file_size(it.dest, ec) == it.size && !ec);
-                } else {
-                    cached = it.sha1.empty() ? true : verify_sha1(it.dest, it.sha1);
-                }
+            if (!fs::exists(it.dest)) { todo.push_back(std::move(it)); continue; }
+            if (it.size > 0) {
+                // Fast path: same size as the manifest entry → treat as cached,
+                // no hashing (this covers libraries and assets).
+                std::error_code ec;
+                const bool same_size = (fs::file_size(it.dest, ec) == it.size) && !ec;
+                if (!same_size) todo.push_back(std::move(it));
+            } else if (it.sha1.empty()) {
+                // Nothing to check — already on disk.
+            } else {
+                to_verify.push_back(std::move(it));
             }
-            if (!cached) todo.push_back(std::move(it));
+        }
+
+        // [Murgi] Parallel verification: cached files that only have a SHA1
+        // (no size to cheaply compare) are hashed across a thread pool
+        // instead of one-by-one on the main thread. Corrupt ones re-download.
+        if (!to_verify.empty()) {
+            if (MinecraftInstaller::is_cancelled()) { set_install_error("Cancelled by user"); return false; }
+            MinecraftInstaller::g_download_checking.store(true, std::memory_order_relaxed);
+            LOG_INFO(stage_label << ": verifying " << to_verify.size()
+                                 << " cached file(s) in parallel");
+            std::atomic<size_t> vnext(0);
+            std::mutex vfail_mtx;
+            std::vector<DownloadItem> corrupted;
+            unsigned vhw = std::thread::hardware_concurrency();
+            if (vhw == 0) vhw = 4;
+            const unsigned vworkers =
+                std::max(1u, std::min<unsigned>(vhw, static_cast<unsigned>(to_verify.size())));
+            std::vector<std::thread> vpool;
+            vpool.reserve(vworkers);
+            for (unsigned w = 0; w < vworkers; ++w) {
+                vpool.emplace_back([&] {
+                    for (;;) {
+                        const size_t i = vnext.fetch_add(1);
+                        if (i >= to_verify.size()) break;
+                        if (MinecraftInstaller::is_cancelled()) break;
+                        const DownloadItem& it = to_verify[i];
+                        if (!verify_sha1(it.dest, it.sha1)) {
+                            std::lock_guard<std::mutex> lk(vfail_mtx);
+                            corrupted.push_back(it);
+                        }
+                    }
+                });
+            }
+            for (auto& t : vpool) t.join();
+            MinecraftInstaller::g_download_checking.store(false, std::memory_order_relaxed);
+            if (MinecraftInstaller::is_cancelled()) { set_install_error("Cancelled by user"); return false; }
+            for (auto& it : corrupted) {
+                LOG_WARN("Checksum mismatch for cached file, re-downloading: "
+                         << (it.label.empty() ? it.dest.string() : it.label));
+                todo.push_back(std::move(it));
+            }
         }
         if (todo.empty()) return true;
 
@@ -528,6 +573,25 @@ namespace downloader {
             if (!download(asset_index_url, index_file)) return false;
             if (!index_sha.empty() && !verify_sha1(index_file, index_sha)) { set_install_error("SHA1 mismatch: asset index " + asset_index_id); return false; }
         }
+
+        // [Murgi] Skip redundant asset checks: once a full pass verified this
+        // exact index, a marker file lets later launches skip re-reading the
+        // index and re-stat'ing thousands of cached objects entirely.
+        // The marker is only written after a fully successful pass and is
+        // invalidated automatically when the index SHA1 changes.
+        fs::path ok_marker = assets / "indexes" / (asset_index_id + ".json.verified");
+        if (fs::exists(ok_marker)) {
+            std::string marker_sha;
+            std::ifstream mf(ok_marker);
+            std::getline(mf, marker_sha);
+            if (index_sha.empty() || marker_sha == index_sha) {
+                LOG_INFO("Assets for index '" << asset_index_id
+                         << "' already verified — skipping checks");
+                report_progress(100, "Assets");
+                return true;
+            }
+        }
+
         json asset_index;
         try {
             std::ifstream file(index_file);
@@ -549,13 +613,74 @@ namespace downloader {
             it.size = json_file_size(object);
             items.push_back(std::move(it));
         }
-        return parallel_download(std::move(items), "Assets", 16, pct_from, pct_to);
+        const bool assets_ok =
+            parallel_download(std::move(items), "Assets", 16, pct_from, pct_to);
+        if (assets_ok) {
+            std::ofstream of(ok_marker, std::ios::binary | std::ios::trunc);
+            if (of) of << index_sha << '\n';
+        }
+        return assets_ok;
     }
 }
 
+// [Murgi] Ultra FPS options.txt profile for integrated GPUs (Intel HD 520,
+// Radeon iGPU, ...). Applied on every launch while the profile is enabled,
+// so in-game tweaks to these keys are re-enforced. Unknown keys are ignored
+// by Minecraft, so both the modern and the pre-1.13 particle key are written.
+namespace {
+bool apply_ultra_fps_options(const fs::path& game_dir) {
+    fs::path opts = game_dir / "options.txt";
+    std::vector<std::string> lines;
+    std::map<std::string, size_t> index;
+    {
+        std::ifstream in(opts);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t colon = line.find(':');
+            if (colon != std::string::npos)
+                index[line.substr(0, colon)] = lines.size();
+            lines.push_back(line);
+        }
+    }
+    auto set_kv = [&](const char* key, const char* value) {
+        const std::string entry = std::string(key) + ":" + value;
+        auto it = index.find(key);
+        if (it != index.end()) {
+            lines[it->second] = entry;
+        } else {
+            index[key] = lines.size();
+            lines.push_back(entry);
+        }
+    };
+    set_kv("renderDistance", "6");     // 6 chunks — inside the 6..8 sweet spot
+    set_kv("simulationDistance", "5"); // lowest allowed value
+    set_kv("enableVsync", "false");    // uncapped framerate
+    set_kv("ao", "false");             // smooth lighting off ("minimal")
+    set_kv("particles", "2");          // 0=all, 1=decreased, 2=minimal
+    set_kv("particleSetting", "2");    // same option on older versions
+    set_kv("entityShadows", "false");  // no entity shadows
+
+    std::error_code ec;
+    fs::create_directories(game_dir, ec);
+    std::ofstream out(opts, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        LOG_ERROR("Cannot write " << opts.string());
+        return false;
+    }
+    for (const auto& l : lines) out << l << '\n';
+    if (!out.good()) {
+        LOG_ERROR("Failed writing " << opts.string());
+        return false;
+    }
+    LOG_INFO("Ultra FPS options applied: " << opts.string());
+    return true;
+}
+} // namespace
+
 // Вне namespace downloader
 bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const std::string& mc_version) {
-    if (!MinecraftInstaller::supportsPerformanceMods(mc_version)) { LOG_INFO("Performance mods skipped: Sodium/Lithium/FerriteCore are not available for Minecraft " << mc_version); return true; }
+    if (!MinecraftInstaller::supportsPerformanceMods(mc_version)) { LOG_INFO("Ultra FPS pack skipped: no performance mods exist for Minecraft " << mc_version); return true; }
     MinecraftInstaller::g_cancel_requested.store(false);
     downloader::reset_speed_state();
     try {
@@ -564,13 +689,33 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         fs::path manifest_path = mods_dir / ".launcher-mods.json";
         json manifest = json::object();
         if (fs::exists(manifest_path)) { try { std::ifstream mf(manifest_path); mf >> manifest; } catch (...) { manifest = json::object(); } }
-        const std::pair<std::string, std::string> mods[] = { {"Fabric API", "fabric-api"}, {"Sodium", "sodium"}, {"Lithium", "lithium"}, {"FerriteCore", "ferrite-core"}, };
+        // [Murgi] Ultra FPS profile: full Fabric performance pack fetched
+        // from Modrinth (Fabric API is the library the pack depends on).
+        const std::pair<std::string, std::string> mods[] = {
+            {"Fabric API", "fabric-api"},
+            {"Sodium", "sodium"},
+            {"Lithium", "lithium"},
+            {"FerriteCore", "ferrite-core"},
+            {"ImmediatelyFast", "immediatelyfast"},
+            {"Entity Culling", "entityculling"},
+        };
         std::vector<downloader::DownloadItem> items;
         json new_manifest = json::object();
         for (const auto& [title, slug] : mods) {
             std::string api_url = "https://api.modrinth.com/v2/project/" + slug + "/version?game_versions=%5B%22" + mc_version + "%22%5D&loaders=%5B%22fabric%22%5D";
             json versions = downloader::download_json(api_url);
-            if (!versions.is_array() || versions.empty()) { LOG_ERROR("Modrinth: no build of " << title << " for Minecraft " << mc_version); return false; }
+            if (!versions.is_array() || versions.empty()) {
+                // Older Minecraft versions may lack a build of one of the
+                // newer mods — skip it instead of failing the whole pack.
+                LOG_WARN("Modrinth: no build of " << title << " for Minecraft "
+                         << mc_version << " — skipped");
+                const std::string stale = manifest.value(slug, std::string());
+                if (!stale.empty()) {
+                    std::error_code ec;
+                    fs::remove(mods_dir / stale, ec);
+                }
+                continue;
+            }
             const json* latest = &versions[0];
             std::string latest_date = versions[0].value("date_published", std::string());
             for (const auto& ver : versions) { std::string date = ver.value("date_published", std::string()); if (date > latest_date) { latest = &ver; latest_date = std::move(date); } }
@@ -591,9 +736,16 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
             new_manifest[slug] = it.dest.filename().string();
             items.push_back(std::move(it));
         }
+        if (items.empty()) {
+            downloader::set_install_error("No builds of the Ultra FPS pack found for Minecraft " + mc_version);
+            return false;
+        }
         if (!downloader::parallel_download(std::move(items), "Mods", 16, 45, 95)) return false;
         std::ofstream mf(manifest_path); mf << new_manifest.dump(2);
-        LOG_INFO("Performance mods installed: Fabric API, Sodium, Lithium, FerriteCore");
+        // [Murgi] Apply the video-settings profile alongside the mods.
+        apply_ultra_fps_options(game_dir);
+        LOG_INFO("Ultra FPS profile installed: Fabric API, Sodium, Lithium, "
+                 "FerriteCore, ImmediatelyFast, Entity Culling + options.txt");
         return true;
     } catch (const std::exception& e) { LOG_ERROR("Mods install error: " << e.what()); return false; }
 }

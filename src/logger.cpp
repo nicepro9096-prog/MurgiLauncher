@@ -134,9 +134,9 @@ void init(const char* argv0) {
     if (g_initialized) return;
     g_initialized = true;
 
-    fs::path next_to_exe = exe_dir(argv0) / "clauncher.log";
-    fs::path in_data_dir = launcher_paths::launcher_dir() / "clauncher.log";
-    fs::path cwd_log     = fs::current_path() / "clauncher.log";
+    fs::path next_to_exe = exe_dir(argv0) / "murgi.log";
+    fs::path in_data_dir = launcher_paths::launcher_dir() / "murgi.log";
+    fs::path cwd_log     = fs::current_path() / "murgi.log";
 
     auto can_write = [](const fs::path& p) -> bool {
 #ifdef _WIN32

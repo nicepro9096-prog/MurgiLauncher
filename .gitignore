@@ -30,8 +30,13 @@ Makefile
 *.exp
 CLauncher
 CLauncher.exe
+Murgi
+Murgi.exe
 minecraft-launcher
 minecraft-launcher.exe
+
+# TLS CA bundle (downloaded locally / fetched by CI, never committed)
+cacert.pem
 
 # ---- Compiler / toolchain artifacts ----
 *.ninja

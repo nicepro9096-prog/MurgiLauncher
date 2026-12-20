@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=CLauncher
+Name=Murgi
 Comment=Lightweight native Minecraft launcher
-Exec=CLauncher
+Exec=Murgi
 Icon=clauncher
 Terminal=false
 Categories=Game;Utility;

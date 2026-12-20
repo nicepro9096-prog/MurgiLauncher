@@ -1,10 +1,12 @@
 #include "curl_tls.h"
 #include "logger.h"
+#include "paths.h"
 
 #include <curl/curl.h>
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 
@@ -109,6 +111,37 @@ Result initialize() {
 #ifndef _WIN32
                 // На Linux системные CA находятся автоматически — это норма.
                 LOG_INFO("TLS: no local cacert.pem; relying on system CA store");
+#elif defined(MURGI_HAVE_EMBEDDED_CACERT)
+                // [Murgi] Standalone builds embed the CA bundle in the binary:
+                // materialize it into the data directory on first run.
+                const fs::path embedded =
+                    launcher_paths::launcher_dir() / "cacert.pem";
+                std::error_code mec;
+                bool have_embedded = fs::exists(embedded, mec) && !mec;
+                if (!have_embedded) {
+                    std::error_code dmc;
+                    fs::create_directories(embedded.parent_path(), dmc);
+                    std::ofstream out(embedded,
+                                      std::ios::binary | std::ios::trunc);
+                    if (out) {
+                        out << kEmbeddedCaCert;
+                        out.flush();
+                        have_embedded = out.good();
+                    }
+                }
+                if (have_embedded) {
+                    const auto emb_u8 = embedded.u8string();
+                    g_ca_info_path.assign(
+                        reinterpret_cast<const char*>(emb_u8.data()),
+                        emb_u8.size());
+                    g_result.ca_info_active = true;
+                    LOG_INFO("TLS: using embedded CA bundle: " << g_ca_info_path);
+                } else {
+                    g_result.error =
+                        "Failed to materialize the embedded CA bundle to " +
+                        embedded.string();
+                    LOG_ERROR(g_result.error);
+                }
 #else
                 g_result.error =
                     "No TLS CA source available: neither the Windows native CA "

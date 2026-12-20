@@ -14,7 +14,7 @@ public:
     std::string mc_version;              // "1.20.1"
     std::string version_id;              // "fabric-loader-0.15.11-1.20.1" | "1.20.1"
     ModLoader   mod_loader  = ModLoader::Vanilla;
-    int         memory_mb   = 2048;
+    int         memory_mb   = 3072;             // 3 GB — default low-spec profile
     std::string java_path;               // пусто = авто
     std::string nickname;
 

@@ -7,6 +7,8 @@
 #include <thread>
 #include "mod_loader.h"
 #include "instance_manager.h"
+#include "microsoft_auth.h"
+#include "java_launcher.h"
 
 enum class UiLang { En = 0, Ru = 1 };
 
@@ -17,7 +19,7 @@ struct L10n {
     std::string my_mods, my_mods_tip;
     std::string fabric_not_installed;
     std::string resource_packs, rp_tip;
-    std::string memory_alloc, selected_mb_fmt, play, discord;
+    std::string memory_alloc, selected_mb_fmt, play;
     std::string ready, preparing, installing_vanilla, installing_fabric_for;
     std::string fabric_installed, install_failed, installing_perf_mods;
     std::string mods_failed, launching, game_launched, launch_failed;
@@ -26,6 +28,11 @@ struct L10n {
     std::string versions_failed, versions_failed_tip, reload, loading_versions;
     std::string dl_speed_fmt, dl_eta_fmt, dl_checking;
     std::string settings, close;
+    // Account / Microsoft sign-in
+    std::string account, account_offline, account_microsoft;
+    std::string sign_in_ms, sign_out;
+    std::string ms_code_fmt, ms_waiting, ms_signed_in_fmt, ms_error_fmt;
+    std::string auth_required, auth_expired;
 };
 
 class Launcher {
@@ -33,9 +40,9 @@ public:
     struct Config {
         std::string nickname = "Steve";
         std::string selected_version;
-        int memory_mb = 1024;
-        std::string discord_url = "https://discord.gg/kazYTTErkT";
+        int memory_mb = 3072;                 // 3 GB — default for low-spec PCs
         ModLoader mod_loader = ModLoader::Vanilla;
+        int account_type = 0;                 // 0 = offline/local (default), 1 = Microsoft
     };
 
     Launcher();
@@ -68,7 +75,7 @@ private:
     InstanceManager instance_manager_;
     char instance_name_buf_[64] = "New Instance";
     std::vector<std::string> release_versions_;
-    int memory_index_ = 1;
+    int memory_index_ = 3;                    // 3072 MB by default
     std::atomic<bool> should_close_{false};
     std::atomic<bool> hide_window_requested_{false};
     std::atomic<bool> show_window_requested_{false};
@@ -91,7 +98,7 @@ private:
     void save_settings() const;
 
 
-    bool perf_mods_checked_ = true;
+    bool ultra_fps_checked_ = true;
     ModLoader preferred_mod_loader_ = ModLoader::Vanilla;
 
 
@@ -109,6 +116,24 @@ private:
     std::atomic<bool> reload_ready_{false};
     std::atomic<bool> versions_reload_failed_{false};
     std::vector<std::string> versions_pending_;
+
+    // ── Microsoft account (device-code sign-in) ─────────────────────────────
+    // msa_state_: 0 = idle, 1 = waiting for browser approval,
+    //             2 = signed in, 3 = failed (see msa_message_).
+    std::atomic<int> msa_state_{0};
+    std::atomic<bool> msa_cancel_{false};
+    std::string msa_message_;                 // guarded by msa_mutex_
+    mutable std::mutex msa_mutex_;
+    mutable std::mutex settings_mutex_;       // serializes save_settings() across threads
+    std::thread msa_thread_;
+    msa::Session ms_session_;                 // guarded by msa_mutex_
+    bool ms_signed_in_ = false;               // guarded by msa_mutex_
+
+    void start_microsoft_sign_in();
+    void cancel_microsoft_sign_in();
+    void sign_out_microsoft();
+    // Готовит auth для запуска; false + msg = нельзя запускать.
+    bool prepare_launch_auth(JavaLauncher::AuthInfo& auth, std::string& msg);
 
     void setup_imgui();
     void draw_ui();

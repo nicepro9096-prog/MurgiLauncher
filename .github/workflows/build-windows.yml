@@ -1,0 +1,149 @@
+name: Build Windows (Murgi)
+
+# Runs on EVERY push: compiles the launcher and uploads a downloadable
+# Windows artifact. Tag releases keep using build.yml.
+#
+# Two artifacts are produced:
+#   * Murgi-Windows-x64-standalone — a single self-contained Murgi.exe
+#     (fully static build, attempted first; skipped gracefully if the
+#     static link fails on a toolchain update).
+#   * Murgi-Windows-x64 — portable zip with Murgi.exe + required DLLs
+#     (always produced, guaranteed fallback).
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-glfw
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-ca-certificates
+
+      # The CA bundle is embedded into the binary at configure time
+      # (see CMakeLists.txt, "EMBEDDED TLS CA") and also shipped next to
+      # the exe in the portable zip as an override.
+      - name: Fetch TLS CA bundle
+        run: |
+          cert=$(find /ucrt64 -maxdepth 5 \( -name 'cert.pem' -o -name 'ca-bundle.crt' -o -name 'curl-ca-bundle.crt' \) 2>/dev/null | head -1)
+          if [ -n "$cert" ]; then
+            cp "$cert" cacert.pem
+            echo "CA bundle found: $cert"
+          else
+            echo "WARNING: no CA bundle found in MSYS2"
+          fi
+
+      - name: Cache CMake FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/_deps
+            build-static/_deps
+          key: win-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            win-deps-
+
+      # ── Attempt 1: standalone single-file Murgi.exe (fully static) ────────
+      - name: Configure (static, standalone)
+        continue-on-error: true
+        run: cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMURGI_STATIC_EXE=ON
+
+      - name: Build (static, standalone)
+        continue-on-error: true
+        run: cmake --build build-static
+
+      - name: Verify standalone build
+        id: check_static
+        continue-on-error: true
+        run: |
+          standalone=no
+          if [ -f build-static/Murgi.exe ]; then
+            # A truly standalone exe must not reference MSYS2/UCRT64 DLLs.
+            # Windows system DLLs (KERNEL32.dll, ws2_32.dll, ...) are fine —
+            # they ship with Windows 10.
+            if ldd build-static/Murgi.exe 2>/dev/null | grep -qi 'ucrt64\|msys-2\|msys2'; then
+              echo "Murgi.exe still depends on MSYS2 DLLs:"
+              ldd build-static/Murgi.exe | grep -i 'ucrt64\|msys' || true
+            else
+              standalone=yes
+            fi
+          else
+            echo "Static build did not produce Murgi.exe — falling back to the portable zip."
+          fi
+          echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
+          ls -la build-static/ 2>/dev/null || true
+
+      # ── Attempt 2 (always): dynamic build + DLL bundle ────────────────────
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Package
+        run: |
+          # glfw3.dll and libcurl-4.dll (plus transitive dependencies) are
+          # linked dynamically — without them the exe will not start on a
+          # clean system, so copy every /ucrt64 DLL next to the binary.
+          mkdir -p release/Murgi-Windows-x64
+          cp build/Murgi.exe release/Murgi-Windows-x64/Murgi.exe
+          cd release/Murgi-Windows-x64
+          # Transitive dependency closure: ldd on the exe does not cover
+          # everything (libcurl pulls openssl/zlib/zstd/brotli/nghttp2...),
+          # so chase the dependencies of copied DLLs iteratively.
+          changed=1
+          while [ "$changed" = "1" ]; do
+            changed=0
+            for bin in Murgi.exe *.dll; do
+              [ -f "$bin" ] || continue
+              for dep in $(ldd "$bin" 2>/dev/null | grep '/ucrt64/bin/' | awk '{print $3}'); do
+                if [ ! -f "$(basename "$dep")" ]; then
+                  cp "$dep" . && changed=1
+                fi
+              done
+            done
+          done
+          # Root TLS certificates: MinGW-libcurl with OpenSSL cannot find a
+          # CA store outside MSYS2, and then every HTTPS request fails. The
+          # exe also has an embedded fallback (see curl_tls.cpp).
+          cert=$(find /ucrt64 -maxdepth 5 \( -name 'cert.pem' -o -name 'ca-bundle.crt' -o -name 'curl-ca-bundle.crt' \) 2>/dev/null | head -1)
+          [ -n "$cert" ] && cp "$cert" cacert.pem
+          echo "Bundled files:" && ls -la
+
+      # ── Artifacts ─────────────────────────────────────────────────────────
+      - name: Upload standalone Murgi.exe
+        if: steps.check_static.outputs.standalone == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Murgi-Windows-x64-standalone
+          path: build-static/Murgi.exe
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Murgi-Windows-x64
+          path: release/
