@@ -75,8 +75,10 @@ jobs:
       - name: Build (static, standalone)
         continue-on-error: true
         run: |
+          set +e
           cmake --build build-static 2>&1 | tee build-static.log
           rc=${PIPESTATUS[0]}
+          set -e
           if [ "$rc" -ne 0 ]; then
             echo "Static build failed (exit $rc) — falling back to the portable zip."
             tail -n 40 build-static.log | while IFS= read -r l; do echo "::warning::$l"; done
@@ -103,6 +105,10 @@ jobs:
           fi
           echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
           ls -la build-static/ 2>/dev/null || true
+          if [ -f build-static/Murgi.exe ]; then
+            echo "::warning::ldd verdict: standalone=$standalone"
+            ldd build-static/Murgi.exe 2>/dev/null | while IFS= read -r l; do echo "::warning::ldd: $l"; done || true
+          fi
 
       # Uploaded before the dynamic build so a standalone exe is always
       # delivered even if the fallback build breaks.
@@ -119,10 +125,12 @@ jobs:
 
       - name: Build
         run: |
+          set +e
           cmake --build build 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
+          set -e
           if [ "$rc" -ne 0 ]; then
-            echo "::error::Dynamic build failed (exit $rc). Last lines:"
+            echo "::error::Dynamic build failed (exit $rc). Last lines of build.log:"
             tail -n 40 build.log | while IFS= read -r l; do echo "::error::$l"; done
             exit "$rc"
           fi
