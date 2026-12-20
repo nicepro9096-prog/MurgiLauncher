@@ -3,6 +3,7 @@
 #include <vector>
 #include <memory>
 #include <atomic>
+#include <ios>
 #include <mutex>
 #include <thread>
 #include "mod_loader.h"
@@ -44,8 +45,36 @@ struct L10n {
     std::string fps_pack_note, ms_manage;
 };
 
+// Second string table (Millida/Ore-UI overhaul): kept separate so the
+// original L10n aggregates stay untouched.
+struct L10nB {
+    // Tabs
+    std::string tab_instances, tab_wardrobe;
+    // Play hero section headers
+    std::string hero_account, hero_instance;
+    // Instances page
+    std::string inst_select, inst_duplicate, inst_repair, inst_open;
+    std::string inst_repairing, inst_repair_done, inst_dup_done, inst_none;
+    std::string inst_active;
+    // Versions page
+    std::string loader_label;
+    // FPS & Mods page
+    std::string fps_boost, mods_title, mods_none;
+    std::string rp_title, rp_none;
+    // Wardrobe page
+    std::string skin_title, skin_load, skin_reset, skin_open;
+    std::string skin_hint, skin_loaded, skin_bad;
+    // Console page
+    std::string copy_log, clear_log, log_copied;
+    // Settings page
+    std::string java_path, java_path_hint, java_reset;
+    std::string jvm_flags, jvm_flags_hint;
+    std::string ui_sounds, ui_volume;
+    std::string exit_on_launch, exit_on_launch_hint;
+};
+
 // Left-sidebar pages of the launcher window.
-enum class UiPage { Play = 0, Versions, Fps, Console, Settings };
+enum class UiPage { Play = 0, Instances, Versions, Fps, Wardrobe, Console, Settings };
 
 class Launcher {
 public:
@@ -56,6 +85,9 @@ public:
         ModLoader mod_loader = ModLoader::Vanilla;
         int account_type = 0;                 // 0 = offline/local (default), 1 = Microsoft
         bool extreme_potato = false;          // Extreme Potato / Max FPS preset
+        bool exit_on_launch = true;           // exit fully when the game starts (0 MB)
+        std::string java_path;                // global Java override (instance wins if set)
+        std::string jvm_flags;                // editable base JVM flags (G1GC profile)
     };
 
     Launcher();
@@ -92,6 +124,7 @@ private:
     std::atomic<bool> should_close_{false};
     std::atomic<bool> hide_window_requested_{false};
     std::atomic<bool> show_window_requested_{false};
+    std::atomic<bool> iconify_window_requested_{false};
 
 
     std::atomic<bool> is_working{false};
@@ -133,6 +166,29 @@ private:
     int console_src_ = 0;                    // 0 = launcher log, 1 = game output
     double console_last_read_ = -1.0;
     bool console_autoscroll_ = true;
+    std::streamoff console_mark_[2] = {0, 0}; // Clear() byte marks per source
+
+    // ── Millida / Ore-UI overhaul state ────────────────────────────────
+    const L10nB& tr2() const;                // second string table (en/ru)
+    bool ui_sounds_on_ = true;
+    float ui_volume_ = 0.7f;
+    bool exit_on_launch_ = true;
+    char java_path_buf_[512] = "";
+    std::string jvm_flags_;                  // editable base JVM flags
+    char jvm_flags_buf_[1024] = "";
+    // Installed mods / resource packs cache for the FPS & Mods page
+    struct PackFile { std::string filename; std::string title; bool enabled; };
+    std::vector<PackFile> installed_mods_;
+    std::vector<PackFile> resource_packs_;
+    bool pack_files_dirty_ = true;
+    // Skin (Wardrobe)
+    unsigned int skin_tex_ = 0;              // GL texture id (created lazily)
+    bool skin_custom_ = false;               // true when skin.png is loaded
+    bool skin_tex_dirty_ = true;
+    // Repair / watcher threads
+    std::thread aux_thread_;                 // instance Repair Files
+    std::thread watcher_;                    // restore window when game exits
+    void start_game_watcher();
 
 
     int invalid_nick_drops_ = 0;
@@ -172,13 +228,20 @@ private:
     void rebuild_font(float dpi_scale);
     void handle_content_scale(float sx, float sy);
     void draw_ui();
-    void draw_play_page(const L10n& L);
-    void draw_versions_page(const L10n& L);
-    void draw_fps_page(const L10n& L);
-    void draw_console_page(const L10n& L);
-    void draw_settings_page(const L10n& L);
+    void draw_play_page(const L10n& L, const L10nB& B);
+    void draw_instances_page(const L10n& L, const L10nB& B);
+    void draw_versions_page(const L10n& L, const L10nB& B);
+    void draw_fps_page(const L10n& L, const L10nB& B);
+    void draw_wardrobe_page(const L10n& L, const L10nB& B);
+    void draw_console_page(const L10n& L, const L10nB& B);
+    void draw_settings_page(const L10n& L, const L10nB& B);
     void vb_rebuild();
     void console_read();
+    void console_read_from(int src);
+    void refresh_pack_files();
+    void ensure_skin_texture();
+    void load_skin_from(const std::string& path, bool custom);
+    void repair_instance(Instance* inst);
     void handle_play_button();
     void play_worker(Config cfg, bool install_mods, const L10n& L);
 };

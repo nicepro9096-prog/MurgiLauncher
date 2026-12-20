@@ -645,7 +645,8 @@ static bool launch_impl(const std::string& nickname_raw,
                         const std::string& java_override,
                         bool wait_for_exit,
                         const JavaLauncher::AuthInfo* auth = nullptr,
-                        bool extreme_potato = false) {
+                        bool extreme_potato = false,
+                        const std::string& jvm_flags_override = "") {
 
     // Аккаунт: по умолчанию офлайн/локальный; при auth->microsoft —
     // настоящая сессия Microsoft (accessToken + userType=msa + профильный UUID).
@@ -1045,7 +1046,18 @@ static bool launch_impl(const std::string& nickname_raw,
     jvm_args.push_back("-Xmx" + std::to_string(memory_mb) + "M");
     jvm_args.push_back("-Xms" + std::to_string(std::min(memory_mb, 512)) + "M");
     {
-        std::istringstream flags(getOptimizationFlags(javaVersion, extreme_potato));
+        // User-edited base flags from Settings replace the built-in G1GC
+        // profile; the Extreme Potato dual-core GC threads are appended on
+        // top of either variant.
+        std::string flag_str;
+        if (jvm_flags_override.empty()) {
+            flag_str = getOptimizationFlags(javaVersion, extreme_potato);
+        } else {
+            flag_str = jvm_flags_override;
+            if (extreme_potato)
+                flag_str += " -XX:ConcGCThreads=2 -XX:ParallelGCThreads=2";
+        }
+        std::istringstream flags(flag_str);
         std::string f;
         while (flags >> f) jvm_args.push_back(f);
     }
@@ -1278,7 +1290,7 @@ bool JavaLauncher::launch(const Instance& inst, bool wait_for_exit,
                        inst.memory_mb, inst.game_dir(),
                        launcher_paths::shared_assets_dir(), inst.mods_dir(),
                        inst.root_path, inst.java_path, wait_for_exit, auth,
-                       inst.extreme_potato);
+                       inst.extreme_potato, inst.jvm_flags);
 }
 
 void JavaLauncher::open_url(const std::string& url) {

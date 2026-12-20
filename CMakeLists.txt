@@ -183,7 +183,9 @@ if(WIN32)
         ${MURGI_CURL_LIB}
         Threads::Threads
         miniz
-        shell32 user32 gdi32 advapi32
+        # winmm: procedural UI sounds (PlaySoundA) — the only new lib, and
+        # it is a Windows system DLL, so it adds no packaging requirements.
+        shell32 user32 gdi32 advapi32 winmm
     )
 
     # Statically link ONLY the GCC/MinGW runtime (libstdc++-6.dll, libgcc_s_seh-1.dll,

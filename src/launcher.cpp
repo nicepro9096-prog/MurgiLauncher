@@ -11,6 +11,44 @@
 #include <imgui_impl_opengl3.h>
 #include <GLFW/glfw3.h>
 #include <GL/gl.h>
+
+// Procedural UI sounds (Wardrobe/skins use stb_image; single-TU impl).
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#else
+#include <sys/wait.h>
+#endif
+#define STB_IMAGE_IMPLEMENTATION
+#include "../extern/stb/stb_image.h"
+
+// Minimal GL 1.1 surface for the skin texture. Real Windows GL/gl.h already
+// provides everything (guarded by GL_TEXTURE_2D); the Linux syntax-check
+// stub header does not, so declare it here when missing.
+#ifndef GL_TEXTURE_2D
+#define GL_TEXTURE_2D          0x0DE1
+#define GL_TEXTURE_MIN_FILTER  0x2801
+#define GL_TEXTURE_MAG_FILTER  0x2800
+#define GL_TEXTURE_WRAP_S      0x2802
+#define GL_TEXTURE_WRAP_T      0x2803
+#define GL_NEAREST             0x2600
+#define GL_CLAMP_TO_EDGE       0x812F
+#define GL_RGBA                0x1908
+#define GL_UNSIGNED_BYTE       0x1401
+#define GL_UNPACK_ALIGNMENT    0x0CF5
+inline void glGenTextures(int n, unsigned int* t) {
+    for (int i = 0; i < n; ++i) t[i] = 0;
+}
+inline void glDeleteTextures(int, const unsigned int*) {}
+inline void glBindTexture(unsigned int, unsigned int) {}
+inline void glTexParameteri(unsigned int, unsigned int, int) {}
+inline void glPixelStorei(unsigned int, int) {}
+inline void glTexImage2D(unsigned int, int, int, int, int, int, unsigned int,
+                         unsigned int, const void*) {}
+#endif
  
 #include <nlohmann/json.hpp>
  
@@ -121,6 +159,131 @@ static float control_width(const char* right_label, float reserved = 0.0f) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// [Murgi] Procedural UI sound effects — zero external files.
+// Tiny WAV buffers are synthesized once at startup (44.1 kHz mono 16-bit)
+// and played asynchronously with PlaySoundA(SND_MEMORY | SND_ASYNC).
+// ═══════════════════════════════════════════════════════════════════════
+namespace ui_sounds {
+
+constexpr int kRate = 44100;
+constexpr double kTwoPi = 6.28318530717958647692;
+bool g_on = true;
+float g_vol = 0.7f;
+bool g_inited = false;
+std::vector<unsigned char> g_hover, g_click, g_chime;
+
+std::vector<unsigned char> pack_wav(const std::vector<short>& pcm) {
+    const unsigned int data_bytes = static_cast<unsigned int>(pcm.size() * 2);
+    std::vector<unsigned char> w(44 + data_bytes, 0);
+    auto wr32 = [&](size_t off, unsigned int v) {
+        w[off] = (unsigned char)(v & 0xFF); w[off + 1] = (unsigned char)((v >> 8) & 0xFF);
+        w[off + 2] = (unsigned char)((v >> 16) & 0xFF); w[off + 3] = (unsigned char)((v >> 24) & 0xFF);
+    };
+    auto wr16 = [&](size_t off, unsigned short v) {
+        w[off] = (unsigned char)(v & 0xFF); w[off + 1] = (unsigned char)((v >> 8) & 0xFF);
+    };
+    std::memcpy(w.data(), "RIFF", 4);
+    wr32(4, 36 + data_bytes);
+    std::memcpy(w.data() + 8, "WAVEfmt ", 8);
+    wr32(16, 16);            // fmt chunk size
+    wr16(20, 1);             // PCM
+    wr16(22, 1);             // mono
+    wr32(24, kRate);
+    wr32(28, kRate * 2);     // byte rate
+    wr16(32, 2);             // block align
+    wr16(34, 16);            // bits
+    std::memcpy(w.data() + 36, "data", 4);
+    wr32(40, data_bytes);
+    if (!pcm.empty())
+        std::memcpy(w.data() + 44, pcm.data(), data_bytes);
+    return w;
+}
+
+std::vector<short> synth_hover() {                 // ~12 ms soft tick
+    const int n = (int)(0.012 * kRate);
+    std::vector<short> pcm(n);
+    for (int i = 0; i < n; ++i) {
+        const double t = (double)i / kRate;
+        const double env = std::exp(-t / 0.0035);
+        const double v = std::sin(kTwoPi * 2200.0 * t) * env * 0.22 * g_vol;
+        pcm[i] = (short)(v * 32767.0);
+    }
+    return pcm;
+}
+
+std::vector<short> synth_click() {                 // ~28 ms crisp UI click
+    const int n = (int)(0.028 * kRate);
+    std::vector<short> pcm(n);
+    for (int i = 0; i < n; ++i) {
+        const double t = (double)i / kRate;
+        const double body = std::sin(kTwoPi * 1300.0 * t) * std::exp(-t / 0.008);
+        const double tick = std::sin(kTwoPi * 3200.0 * t) * std::exp(-t / 0.0025) * 0.5;
+        const double v = (body + tick) * 0.5 * g_vol;
+        pcm[i] = (short)(std::max(-1.0, std::min(1.0, v)) * 32767.0);
+    }
+    return pcm;
+}
+
+std::vector<short> synth_chime() {                 // two-note upward chime
+    const int n = (int)(0.42 * kRate);
+    std::vector<short> pcm(n);
+    auto note = [&](double freq, double start, double len, double amp, double tau) {
+        const int i0 = (int)(start * kRate);
+        const int i1 = std::min(n, (int)((start + len) * kRate));
+        for (int i = i0; i < i1; ++i) {
+            const double t = (double)(i - i0) / kRate;
+            const double env = std::exp(-t / tau) * std::min(1.0, t / 0.004);
+            const double v = (std::sin(kTwoPi * freq * t) +
+                              0.30 * std::sin(kTwoPi * freq * 2.0 * t)) * env * amp * g_vol;
+            pcm[i] += (short)(v * 32767.0);
+        }
+    };
+    note(659.26, 0.00, 0.20, 0.36, 0.11);   // E5
+    note(880.00, 0.13, 0.29, 0.36, 0.13);   // A5
+    return pcm;
+}
+
+void rebuild() {
+    g_hover = pack_wav(synth_hover());
+    g_click = pack_wav(synth_click());
+    g_chime = pack_wav(synth_chime());
+}
+
+void init() {
+    if (g_inited) return;
+    g_inited = true;
+    rebuild();
+}
+
+void set_enabled(bool on) { g_on = on; }
+void set_volume(float v) {
+    v = std::max(0.0f, std::min(1.0f, v));
+    if (std::fabs(v - g_vol) < 0.001f) return;
+#ifdef _WIN32
+    PlaySoundA(nullptr, nullptr, 0);   // stop before swapping buffers
+#endif
+    g_vol = v;
+    if (g_inited) rebuild();
+}
+bool enabled() { return g_on; }
+float volume() { return g_vol; }
+
+void play(const std::vector<unsigned char>& buf, bool sync) {
+    if (!g_on || buf.empty()) return;
+#ifdef _WIN32
+    PlaySoundA(reinterpret_cast<const char*>(buf.data()), nullptr,
+               SND_MEMORY | SND_NODEFAULT | (sync ? SND_SYNC : SND_ASYNC));
+#else
+    (void)sync;   // sounds are Windows-only by design
+#endif
+}
+void play_hover() { play(g_hover, false); }
+void play_click() { play(g_click, false); }
+void play_launch() { play(g_chime, true); }   // sync: must finish before exit
+
+} // namespace ui_sounds
+
+// ═══════════════════════════════════════════════════════════════════════
 // [Murgi] UI polish layer: theme palette, frame-rate-independent hover
 // easing (ImLerp-style), smooth list scrolling and rounded slate cards.
 // Everything here is lightweight — no extra shaders, no per-frame heap
@@ -161,31 +324,175 @@ inline float ease_t(float cur, bool target, float dt) {
     return cur + ((target ? 1.0f : 0.0f) - cur) * k;
 }
 
-bool SmoothButton(const char* label, const ImVec4& base, const ImVec4& hov,
-                  const ImVec4& act, const ImVec2& size = ImVec2(0, 0)) {
-    const ImGuiID id = ImGui::GetID(label);
-    float t = 0.0f;
-    for (const auto& p : g_btn_anim)
-        if (p.first == id) { t = p.second; break; }
+// ── Minecraft "Ore UI" 3D beveled buttons ────────────────────────────────
+// Chunky tactile buttons: 2px dark outer border, bright top highlight,
+// 4px bottom shadow lip, subtle inner bevel and a smooth 2px press shift.
+struct McPalette { ImVec4 face, top, lip, hover, text, border; };
 
-    ImGui::PushStyleColor(ImGuiCol_Button,        mix4(base, hov, t));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, mix4(hov, brighten(hov), t));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  mix4(act, brighten(act, 0.10f), t));
-    const bool pressed = ImGui::Button(label, size);
+inline McPalette mc_primary() {            // PLAY MURGI — emerald green
+    return McPalette{
+        ImVec4(0.2353f, 0.5216f, 0.1529f, 1.0f),  // #3C8527 face
+        ImVec4(0.3216f, 0.6471f, 0.2078f, 1.0f),  // #52A535 top highlight
+        ImVec4(0.1647f, 0.3922f, 0.1098f, 1.0f),  // #2A641C bottom lip
+        ImVec4(0.4235f, 0.7647f, 0.2863f, 1.0f),  // #6CC349 hover
+        kText, ImVec4(0.0863f, 0.1686f, 0.0549f, 1.0f)};   // #162B0E border
+}
+inline McPalette mc_secondary() {          // sleek dark slate
+    return McPalette{
+        ImVec4(0.1686f, 0.1804f, 0.2118f, 1.0f),  // #2B2E36
+        ImVec4(0.2627f, 0.2824f, 0.3294f, 1.0f),  // #434854
+        ImVec4(0.1020f, 0.1098f, 0.1294f, 1.0f),  // #1A1C21
+        ImVec4(0.2275f, 0.2471f, 0.2902f, 1.0f),  // #3A3F4A hover
+        kText, ImVec4(0.0588f, 0.0667f, 0.0784f, 1.0f)};
+}
+inline McPalette mc_active() {             // crimson active tab / highlight
+    return McPalette{
+        ImVec4(0.8824f, 0.1137f, 0.2824f, 1.0f),  // #E11D48
+        ImVec4(0.9843f, 0.4431f, 0.5216f, 1.0f),  // #FB7185
+        ImVec4(0.6235f, 0.0588f, 0.2078f, 1.0f),  // #9F0F35
+        ImVec4(0.9843f, 0.4431f, 0.5216f, 1.0f),
+        kText, ImVec4(0.4784f, 0.0431f, 0.1608f, 1.0f)};  // #7A0B29
+}
+
+std::vector<std::pair<ImGuiID, float>> g_press_anim;  // press-shift easing
+
+std::string label_display(const char* label) {
+    const char* h = std::strstr(label, "##");
+    if (!h) h = std::strstr(label, "###");
+    return h ? std::string(label, h) : std::string(label);
+}
+
+bool MinecraftButton(const char* label, const ImVec2& size_arg, const McPalette& pal,
+                     bool hover_tick = false, float text_scale = 1.0f) {
+    ImVec2 sz = size_arg;
+    if (sz.x <= 0.0f) sz.x = ImGui::GetContentRegionAvail().x;
+    if (sz.y <= 0.0f) sz.y = ImGui::GetFrameHeight() + 8.0f;   // chunky default
+    sz.x = std::max(1.0f, sz.x);
+    sz.y = std::max(1.0f, sz.y);
+
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton(label, sz);
+    const ImGuiID id = ImGui::GetID(label);
+    const bool pressed = ImGui::IsItemClicked();
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+
+    // Frame-rate-independent hover ease (ImLerp-style) ...
+    float t = 0.0f;
+    for (const auto& pr : g_btn_anim)
+        if (pr.first == id) { t = pr.second; break; }
     const float nt = ease_t(t, hot, ImGui::GetIO().DeltaTime);
     if (std::fabs(nt - (hot ? 1.0f : 0.0f)) > 0.02f) g_ui_anim = true;
     bool found = false;
-    for (auto& p : g_btn_anim)
-        if (p.first == id) { p.second = nt; found = true; break; }
+    for (auto& pr : g_btn_anim)
+        if (pr.first == id) { pr.second = nt; found = true; break; }
     if (!found) g_btn_anim.emplace_back(id, nt);
     if (g_btn_anim.size() > 256) {
         g_btn_anim.erase(std::remove_if(g_btn_anim.begin(), g_btn_anim.end(),
-            [](const std::pair<ImGuiID, float>& p) { return p.second < 0.01f; }),
+            [](const std::pair<ImGuiID, float>& pr) { return pr.second < 0.01f; }),
             g_btn_anim.end());
     }
-    ImGui::PopStyleColor(3);
+    // Hover tick: fires once per hover entry on primary buttons / tabs.
+    if (hover_tick && hot && t < 0.25f) ui_sounds::play_hover();
+
+    // ... and a smooth 2px downward press shift.
+    float pt = 0.0f;
+    for (const auto& pr : g_press_anim)
+        if (pr.first == id) { pt = pr.second; break; }
+    const bool down = ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    const float npt = ease_t(pt, down, ImGui::GetIO().DeltaTime * 2.5f);
+    if (std::fabs(npt - (down ? 1.0f : 0.0f)) > 0.03f) g_ui_anim = true;
+    found = false;
+    for (auto& pr : g_press_anim)
+        if (pr.first == id) { pr.second = npt; found = true; break; }
+    if (!found) g_press_anim.emplace_back(id, npt);
+    if (g_press_anim.size() > 256) {
+        g_press_anim.erase(std::remove_if(g_press_anim.begin(), g_press_anim.end(),
+            [](const std::pair<ImGuiID, float>& pr) { return pr.second < 0.01f; }),
+            g_press_anim.end());
+    }
+
+    // ── Draw: crisp integer-pixel 3D bevel ──────────────────────────────
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float press = npt * 2.0f;
+    const float x0 = std::floor(p.x);
+    const float y0 = std::floor(p.y) + press;
+    const float x1 = std::floor(p.x + sz.x);
+    const float y1 = std::floor(p.y + sz.y) + press;
+
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), ImGui::GetColorU32(pal.border));  // 2px outer border
+    const ImVec2 f0(x0 + 2.0f, y0 + 2.0f), f1(x1 - 2.0f, y1 - 2.0f);
+    const ImVec4 face = mix4(pal.face, pal.hover, nt);
+    dl->AddRectFilled(f0, f1, ImGui::GetColorU32(face));                                 // face
+    dl->AddRectFilled(f0, ImVec2(f1.x, f0.y + 3.0f),
+                      ImGui::GetColorU32(mix4(pal.top, pal.hover, nt * 0.5f)));          // top highlight
+    dl->AddRectFilled(ImVec2(f0.x, f1.y - 4.0f), f1,
+                      ImGui::GetColorU32(pal.lip));                                      // bottom shadow lip
+    dl->AddRectFilled(ImVec2(f0.x, f0.y + 3.0f), ImVec2(f1.x, f0.y + 4.0f),
+                      ImGui::GetColorU32(mix4(face, ImVec4(0, 0, 0, 1), 0.30f)));        // inner bevel shade
+    dl->AddRectFilled(ImVec2(f0.x, f0.y + 4.0f), ImVec2(f0.x + 1.0f, f1.y - 4.0f),
+                      ImGui::GetColorU32(mix4(face, ImVec4(1, 1, 1, 1), 0.10f)));        // inner bevel light
+
+    // Text: geometric pixel-snapped centering with a 1px Minecraft shadow.
+    const std::string disp = label_display(label);
+    if (!disp.empty()) {
+        ImFont* font = ImGui::GetFont();
+        const float fsz = ImGui::GetFontSize() * text_scale;
+        const ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, disp.c_str());
+        const float tx = std::floor(x0 + (x1 - x0 - ts.x) * 0.5f);
+        const float ty = std::floor(y0 + (y1 - y0 - ts.y) * 0.5f);
+        dl->AddText(font, fsz, ImVec2(tx + 1.0f, ty + 1.0f),
+                    IM_COL32(0, 0, 0, 160), disp.c_str());
+        dl->AddText(font, fsz, ImVec2(tx, ty), ImGui::GetColorU32(pal.text), disp.c_str());
+    }
     return pressed;
+}
+
+// Centered content column (max 860px) so controls never stretch edge-to-edge.
+void panel_indent() {
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (avail > 860.0f)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - 860.0f) * 0.5f);
+}
+
+// Procedural Minecraft grass/deepslate banner header (no image files).
+void draw_banner(const char* title) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float h = 56.0f;
+    const float cell = 8.0f;
+    static const ImU32 kDeep[4]  = {0xFF2E2E30, 0xFF3A3A3D, 0xFF262628, 0xFF444447};
+    static const ImU32 kGrass[4] = {0xFF5B8731, 0xFF6FA33C, 0xFF7CB342, 0xFF4E7A29};
+    auto hashc = [](int x, int y) {
+        unsigned int n = (unsigned int)(x * 374761393 + y * 668265263);
+        n = (n ^ (n >> 13)) * 1274126177u;
+        return n;
+    };
+    const int cols = (int)std::ceil(w / cell);
+    const int grass_rows = 2;
+    const int rows = (int)std::ceil(h / cell);
+    for (int ry = 0; ry < rows; ++ry) {
+        for (int cx = 0; cx < cols; ++cx) {
+            const unsigned int n = hashc(cx, ry);
+            const ImVec2 c0(p.x + cx * cell, p.y + ry * cell);
+            const ImVec2 c1(std::min(c0.x + cell, p.x + w), std::min(c0.y + cell, p.y + h));
+            const ImU32 col = (ry < grass_rows) ? kGrass[n & 3] : kDeep[(n >> 2) & 3];
+            dl->AddRectFilled(c0, c1, col);
+        }
+    }
+    // Dark lip under the grass strip.
+    dl->AddRectFilled(ImVec2(p.x, p.y + grass_rows * cell - 2.0f),
+                      ImVec2(p.x + w, p.y + grass_rows * cell),
+                      IM_COL32(20, 34, 14, 220));
+    // Title with the classic 1px drop shadow, pixel-snapped.
+    ImFont* font = ImGui::GetFont();
+    const float fsz = ImGui::GetFontSize() * 1.25f;
+    const ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, title);
+    const float tx = std::floor(p.x + 14.0f);
+    const float ty = std::floor(p.y + (h - ts.y) * 0.5f);
+    dl->AddText(font, fsz, ImVec2(tx + 2.0f, ty + 2.0f), IM_COL32(0, 0, 0, 190), title);
+    dl->AddText(font, fsz, ImVec2(tx, ty), IM_COL32(243, 244, 246, 255), title);
+    ImGui::Dummy(ImVec2(w, h));
 }
 
 // ── Smooth scrolling for list windows ────────────────────────────────────
@@ -324,7 +631,7 @@ static const L10n& l10n_en() {
          "Sign in with Microsoft in Settings first",
          "Microsoft session expired — sign in again",
         // ── Pages & polish (sidebar layout) ──
-        "Play", "Versions", "FPS Mods", "Console",
+        "Play", "Versions", "FPS & Mods", "Console",
         "Search versions...", "No versions match the filter.",
         "All", "Releases", "Snapshots", "Old Beta/Alpha", "Fabric",
         "release", "snapshot", "old",
@@ -368,7 +675,7 @@ static const L10n& l10n_ru() {
          "Сначала войдите через Microsoft в Настройках",
          "Сессия Microsoft истекла — войдите снова",
         // ── Страницы и полировка (боковая панель) ──
-        "Играть", "Версии", "FPS Моды", "Консоль",
+        "Играть", "Версии", "FPS & Моды", "Консоль",
         "Поиск версий...", "Нет версий по фильтру.",
         "Все", "Релизы", "Снапшоты", "Старые Beta/Alpha", "Fabric",
         "релиз", "снапшот", "старая",
@@ -380,6 +687,58 @@ static const L10n& l10n_ru() {
         "Управление",
     };
     return L;
+}
+
+static const L10nB& l10n_b_en() {
+    static const L10nB B{
+        "Instances", "Wardrobe",
+        "Account & Nickname", "Instance & Version",
+        "Select", "Duplicate", "Repair Files", "Open Folder",
+        "Repairing %s...", "Repair complete: %s", "Duplicated: %s", "No instances yet.",
+        "ACTIVE",
+        "Loader:",
+        "1.21.11 Ultra FPS Boost", "Installed Mods", "No mods installed yet.",
+        "Resource Packs", "No resource packs installed.",
+        "Skin & Cape", "Load Skin...", "Reset to Steve", "Open Skin Folder",
+        "Custom .png skin (64x64 or 64x32) for offline play.",
+        "Skin loaded: %s", "Invalid skin file (need a 64x64 or 64x32 PNG)",
+        "Copy Log", "Clear", "Log copied to clipboard",
+        "Java Path", "Empty = auto-detect (a per-instance path wins)", "Auto",
+        "Java VM Flags (base G1GC profile)",
+        "Applied on every launch. Extreme Potato also adds -XX:ConcGCThreads=2 -XX:ParallelGCThreads=2.",
+        "UI Sounds", "Volume",
+        "Exit when the game starts (0 MB while playing)",
+        "Off = minimize the launcher and restore it when the game closes.",
+    };
+    return B;
+}
+
+static const L10nB& l10n_b_ru() {
+    static const L10nB B{
+        "Инстансы", "Гардероб",
+        "Аккаунт и никнейм", "Инстанс и версия",
+        "Выбрать", "Дублировать", "Починить файлы", "Открыть папку",
+        "Починка %s...", "Починка завершена: %s", "Создано копий: %s", "Инстансов пока нет.",
+        "АКТИВЕН",
+        "Загрузчик:",
+        "1.21.11 Ultra FPS Буст", "Установленные моды", "Модов пока нет.",
+        "Ресурспаки", "Ресурспаков пока нет.",
+        "Скин и плащ", "Загрузить скин...", "Вернуть Стива", "Открыть папку скина",
+        "Свой .png скин (64x64 или 64x32) для оффлайн-игры.",
+        "Скин загружен: %s", "Неверный файл скина (нужен PNG 64x64 или 64x32)",
+        "Копировать лог", "Очистить", "Лог скопирован в буфер обмена",
+        "Путь к Java", "Пусто = авто-определение (путь инстанса важнее)", "Авто",
+        "Флаги Java VM (базовый профиль G1GC)",
+        "Применяются при каждом запуске. Extreme Potato добавляет -XX:ConcGCThreads=2 -XX:ParallelGCThreads=2.",
+        "Звуки интерфейса", "Громкость",
+        "Выходить при старте игры (0 МБ во время игры)",
+        "Выкл = свернуть лаунчер и вернуть, когда игра закроется.",
+    };
+    return B;
+}
+
+const L10nB& Launcher::tr2() const {
+    return lang_ == UiLang::Ru ? l10n_b_ru() : l10n_b_en();
 }
  
 static Launcher* g_active_launcher = nullptr;
@@ -432,6 +791,8 @@ Launcher::~Launcher() {
     if (msa_thread_.joinable()) msa_thread_.join();
     if (reload_thread_.joinable()) reload_thread_.join();
     if (worker_.joinable()) worker_.join();
+    if (aux_thread_.joinable()) aux_thread_.join();
+    if (watcher_.joinable()) watcher_.detach();   // self-contained (global flag only)
     g_active_launcher = nullptr;
 
     if (window_) {
@@ -474,6 +835,9 @@ void Launcher::init() {
         if (g_active_launcher) g_active_launcher->handle_content_scale(sx, sy);
     });
     load_settings();
+    ui_sounds::init();
+    ui_sounds::set_enabled(ui_sounds_on_);
+    ui_sounds::set_volume(ui_volume_);
  
     LOG_INFO("Initializing version manager...");
     std::error_code ec;
@@ -659,6 +1023,10 @@ void Launcher::handle_content_scale(float sx, float sy) {
     rebuild_font(scale);
 }
  
+// Set by the game-exit watcher (self-contained thread — never touches
+// Launcher members so it can safely outlive a manual window close).
+static std::atomic<bool> g_game_exited{false};
+
 void Launcher::render() {
     // [Murgi] Idle-CPU gate: while nothing is animating or downloading,
     // block on GLFW events instead of polling at full frame rate — idle
@@ -674,8 +1042,12 @@ void Launcher::render() {
     if (hide_window_requested_.exchange(false)) {
         glfwHideWindow(window_);
     }
-    if (show_window_requested_.exchange(false)) {
+    if (iconify_window_requested_.exchange(false)) {
+        glfwIconifyWindow(window_);
+    }
+    if (show_window_requested_.exchange(false) || g_game_exited.exchange(false)) {
         glfwShowWindow(window_);
+        glfwRestoreWindow(window_);   // undo iconify (no-op if just hidden)
         glfwFocusWindow(window_);
     }
 
@@ -762,6 +1134,14 @@ static fs::path settings_path() {
     return launcher_paths::launcher_dir() / "launcher_settings.json";
 }
  
+// The exact G1GC base profile shown in the JVM flags editor by default
+// (mirrors java_launcher's getOptimizationFlags() baseline).
+static const char* kDefaultJvmFlags =
+    "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 "
+    "-XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC "
+    "-XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 "
+    "-XX:InitiatingHeapOccupancyPercent=15";
+
 bool Launcher::load_settings() {
     try {
         fs::path p = settings_path();
@@ -786,6 +1166,17 @@ bool Launcher::load_settings() {
         config_.account_type = j.value("account_type", 0) == 1 ? 1 : 0;
         ultra_fps_checked_ = j.value("ultra_fps", true);
         extreme_potato_ = j.value("extreme_potato", false);
+        config_.java_path = j.value("java_path", std::string());
+        std::snprintf(java_path_buf_, sizeof(java_path_buf_), "%s",
+                      config_.java_path.c_str());
+        jvm_flags_ = j.value("jvm_flags", std::string());
+        std::snprintf(jvm_flags_buf_, sizeof(jvm_flags_buf_), "%s",
+                      jvm_flags_.empty() ? kDefaultJvmFlags : jvm_flags_.c_str());
+        config_.jvm_flags = jvm_flags_;
+        ui_sounds_on_ = j.value("ui_sounds", true);
+        ui_volume_ = static_cast<float>(j.value("ui_volume", 0.7));
+        exit_on_launch_ = j.value("exit_on_launch", true);
+        config_.exit_on_launch = exit_on_launch_;
         if (j.contains("ms") && j["ms"].is_object()) {
             const json& m = j["ms"];
             std::lock_guard<std::mutex> lk(msa_mutex_);
@@ -859,6 +1250,11 @@ void Launcher::save_settings() const {
         j["ultra_fps"]        = ultra_fps_checked_;
         j["extreme_potato"]    = extreme_potato_;
         j["memory_mb"]         = config_.memory_mb;
+        j["java_path"]         = config_.java_path;
+        j["jvm_flags"]         = jvm_flags_;
+        j["ui_sounds"]         = ui_sounds_on_;
+        j["ui_volume"]         = ui_volume_;
+        j["exit_on_launch"]    = exit_on_launch_;
         {
             std::lock_guard<std::mutex> lk(msa_mutex_);
             if (ms_signed_in_ && !ms_session_.refresh_token.empty()) {
@@ -879,10 +1275,36 @@ void Launcher::save_settings() const {
     }
 }
  
+// ── Tab sidebar + content switch (7 pages, Minecraft Ore UI) ──────────────
+// ── Small helpers for the pages block ─────────────────────────────────────
+// path → UTF-8 std::string for JavaLauncher::open_url().
+static std::string u8s(const fs::path& p) {
+    const auto u = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+}
+
+// Log line colors for the Console page.
+static ImVec4 console_line_color(const std::string& l) {
+    if (l.find("[ERROR]") != std::string::npos ||
+        l.find("/ERROR]") != std::string::npos ||
+        l.find("FATAL") != std::string::npos)
+        return ImVec4(1.0f, 0.42f, 0.42f, 1.0f);
+    if (l.find("[WARN ]") != std::string::npos ||
+        l.find("/WARN]") != std::string::npos)
+        return ImVec4(0.94f, 0.71f, 0.16f, 1.0f);
+    if (l.find("[DEBUG]") != std::string::npos ||
+        l.find("/DEBUG]") != std::string::npos)
+        return ImVec4(0.54f, 0.56f, 0.62f, 1.0f);
+    return ui_polish::kText;
+}
+
+// ── Tab sidebar + content switch (7 pages, Minecraft Ore UI) ──────────────
 void Launcher::draw_ui() {
     using namespace ui_polish;
     const L10n& L = tr();
-    g_ui_anim = false;
+    const L10nB& B = tr2();
+
+    g_ui_anim = false;   // pages re-raise every frame they animate
     g_ss.reg = false;
 
     // The main window fills the GLFW client area; every page below lays
@@ -907,17 +1329,17 @@ void Launcher::draw_ui() {
         ImGui::Separator();
         ImGui::Dummy(ImVec2(0, 8));
 
-        const char* labels[5] = {L.tab_play.c_str(), L.tab_versions.c_str(),
-                                 L.tab_fps.c_str(), L.tab_console.c_str(),
-                                 L.settings.c_str()};
-        for (int i = 0; i < 5; ++i) {
+        // Seven dedicated tabs — active ones wear the crimson Ore bevel.
+        const char* labels[7] = {
+            L.tab_play.c_str(),    B.tab_instances.c_str(), L.tab_versions.c_str(),
+            L.tab_fps.c_str(),     B.tab_wardrobe.c_str(),  L.tab_console.c_str(),
+            L.settings.c_str()};
+        for (int i = 0; i < 7; ++i) {
             const bool sel = (page_ == static_cast<UiPage>(i));
-            const ImVec4 base = sel ? kAccent   : kCard;
-            const ImVec4 hov  = sel ? kAccentHi : kCardHover;
-            const ImVec4 act  = sel ? kAccentDk : kCardActive;
-            if (SmoothButton(labels[i], base, hov, act, ImVec2(-FLT_MIN, 36)))
+            const McPalette pal = sel ? mc_active() : mc_secondary();
+            if (MinecraftButton(labels[i], ImVec2(-FLT_MIN, 34), pal, /*hover_tick=*/true))
                 page_ = static_cast<UiPage>(i);
-            if (i < 4) ImGui::Dummy(ImVec2(0, 4));
+            if (i < 6) ImGui::Dummy(ImVec2(0, 4));
         }
 
         ImGui::Dummy(ImVec2(0, 10));
@@ -940,13 +1362,23 @@ void Launcher::draw_ui() {
     // ── Content pages ────────────────────────────────────────────────────
     ImGui::BeginChild("##content", ImVec2(0, 0));
     switch (page_) {
-        case UiPage::Play:     draw_play_page(L);     break;
-        case UiPage::Versions: draw_versions_page(L); break;
-        case UiPage::Fps:      draw_fps_page(L);      break;
-        case UiPage::Console:  draw_console_page(L);  break;
-        case UiPage::Settings: draw_settings_page(L); break;
+        case UiPage::Play:      draw_play_page(L, B);      break;
+        case UiPage::Instances: draw_instances_page(L, B); break;
+        case UiPage::Versions:  draw_versions_page(L, B);  break;
+        case UiPage::Fps:       draw_fps_page(L, B);       break;
+        case UiPage::Wardrobe:  draw_wardrobe_page(L, B);  break;
+        case UiPage::Console:   draw_console_page(L, B);   break;
+        case UiPage::Settings:  draw_settings_page(L, B);  break;
     }
     ImGui::EndChild();
+
+    // One crisp click for every button / checkbox / combo / toggle in the UI
+    // (real items only — clicking empty background stays silent).
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        ImGui::IsAnyItemHovered() &&
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow |
+                               ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+        ui_sounds::play_click();
 
     ImGui::End();
 
@@ -958,18 +1390,166 @@ void Launcher::draw_ui() {
     g_ss.popup_last = any_popup;
 }
 
-// ── Page: Play (hero card) ───────────────────────────────────────────────
-void Launcher::draw_play_page(const L10n& L) {
+// ── Helper: loader display name ───────────────────────────────────────────
+static const char* loader_str(ModLoader l) {
+    switch (l) {
+        case ModLoader::Fabric:   return "Fabric";
+        case ModLoader::Forge:    return "Forge";
+        case ModLoader::Quilt:    return "Quilt";
+        case ModLoader::NeoForge: return "NeoForge";
+        default:                  return "Vanilla";
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// PLAY — hero (account, instance/version, RAM, emerald PLAY) + progress
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
     const ImGuiStyle& st = ImGui::GetStyle();
+    panel_indent();
     page_title(L.tab_play.c_str());
 
-    // ── Instance row ─────────────────────────────────────────────────────
+    card_begin("##hero");
+    draw_banner("Murgi Launcher");
+    ImGui::Dummy(ImVec2(0, 10));
+
+    // ── Two-column hero: Account & Nickname | Version quick selector ─────
+    const float half = row_item_width(2);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
+    ImGui::BeginChild("##hero_account", ImVec2(half, 0),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    {
+        ImGui::TextDisabled("%s", B.hero_account.c_str());
+        ImGui::Separator();
+
+        // Account switcher + inline Microsoft action.
+        int cur_acc = config_.account_type == 1 ? 1 : 0;
+        int msa_st = msa_state_.load();
+        bool signed_in = false;
+        std::string signed_name, ms_msg;
+        {
+            std::lock_guard<std::mutex> lk(msa_mutex_);
+            signed_in = ms_signed_in_;
+            signed_name = ms_session_.name;
+            ms_msg = msa_message_;
+        }
+        std::string acc_label = cur_acc == 1 ? L.account_microsoft : L.account_offline;
+        std::string act_label;
+        if (cur_acc == 1)
+            act_label = signed_in ? L.sign_out : (msa_st == 1 ? std::string("Cancel") : L.sign_in_ms);
+
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##account_combo", acc_label.c_str())) {
+            if (ImGui::Selectable(L.account_offline.c_str(), cur_acc == 0)) {
+                config_.account_type = 0;
+                save_settings();
+            }
+            if (cur_acc == 0) ImGui::SetItemDefaultFocus();
+            if (ImGui::Selectable(L.account_microsoft.c_str(), cur_acc == 1)) {
+                config_.account_type = 1;
+                save_settings();
+            }
+            if (cur_acc == 1) ImGui::SetItemDefaultFocus();
+            ImGui::EndCombo();
+        }
+        if (cur_acc == 1) {
+            const ImVec2 act_sz(ImGui::CalcTextSize(act_label.c_str()).x + 24.0f, 0.0f);
+            ImGui::SameLine();
+            const McPalette& pal = signed_in ? mc_secondary() : mc_primary();
+            if (MinecraftButton(act_label.c_str(), act_sz, pal)) {
+                if (signed_in) sign_out_microsoft();
+                else if (msa_st == 1) cancel_microsoft_sign_in();
+                else start_microsoft_sign_in();
+            }
+            if (signed_in) {
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), L.ms_signed_in_fmt.c_str(), signed_name.c_str());
+                ImGui::TextColored(kAccentHi, "%s", buf);
+            } else if (msa_st == 1) {
+                if (!ms_msg.empty()) ImGui::TextWrapped("%s", ms_msg.c_str());
+                ImGui::TextDisabled("%s", L.ms_waiting.c_str());
+            } else if (msa_st == 3 && !ms_msg.empty()) {
+                char buf[256];
+                std::snprintf(buf, sizeof(buf), L.ms_error_fmt.c_str(), ms_msg.c_str());
+                ImGui::TextColored(kError, "%s", buf);
+            }
+        }
+
+        // Nickname (offline/local account).
+        auto nick_filter = [](ImGuiInputTextCallbackData* data) -> int {
+            ImWchar c = data->EventChar;
+            if (c > 127) return 1;
+            if (!nickname_char_ok(static_cast<unsigned char>(c))) return 1;
+            return 0;
+        };
+        ImGui::TextUnformatted(L.nickname.c_str());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputText("##nickname", nickname_buf_, sizeof(nickname_buf_),
+                         ImGuiInputTextFlags_CallbackCharFilter, nick_filter, nullptr);
+        if (ImGui::IsItemEdited()) {
+            std::string clean = sanitize_nickname(nickname_buf_);
+            if (clean != nickname_buf_) {
+                std::snprintf(nickname_buf_, sizeof(nickname_buf_), "%s", clean.c_str());
+                ++invalid_nick_drops_;
+            }
+        }
+    }
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+    ImGui::BeginChild("##hero_version", ImVec2(0, 0),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    {
+        ImGui::TextDisabled("%s", B.hero_instance.c_str());
+        ImGui::Separator();
+
+        // Quick version selector.
+        ImGui::TextUnformatted(L.version.c_str());
+        if (!release_versions_.empty()) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##version_combo", config_.selected_version.c_str())) {
+                for (const auto& ver : release_versions_) {
+                    bool is_selected = (ver == config_.selected_version);
+                    if (ImGui::Selectable(ver.c_str(), is_selected)) {
+                        config_.selected_version = ver;
+                        if (version_supports_fabric(ver)) {
+                            config_.mod_loader = preferred_mod_loader_;
+                        } else {
+                            config_.mod_loader = ModLoader::Vanilla;
+                        }
+                        save_settings();
+                    }
+                    if (is_selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        } else {
+            const ImVec2 r_sz(ImGui::CalcTextSize(L.reload.c_str()).x + 24.0f, 0.0f);
+            if (MinecraftButton(L.reload.c_str(), r_sz, mc_primary())) reload_versions();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, kError);
+            ImGui::TextWrapped("%s", L.versions_failed.c_str());
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.versions_failed_tip.c_str());
+        }
+
+        // Current loader at a glance (full selector lives in launch options).
+        ImGui::TextDisabled("%s %s", B.loader_label.c_str(),
+                            loader_str(config_.mod_loader));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+
+    ImGui::Dummy(ImVec2(0, 8));
+
+    // ── Active instance row (full width, with create/delete modals) ──────
     Instance* cur_inst = instance_manager_.get_selected();
-    std::string cur_name = cur_inst ? cur_inst->name : "—";
+    std::string cur_name = cur_inst ? cur_inst->name : "\xE2\x80\x94";
     const float small_btn_w = ImGui::GetFrameHeight() * 1.6f;
     const float inst_reserved = 2.0f * (small_btn_w + st.ItemSpacing.x) + 12.0f;
-    ImGui::SetNextItemWidth(control_width("Instance", inst_reserved));
+    ImGui::SetNextItemWidth(std::max(200.0f, ImGui::GetContentRegionAvail().x - inst_reserved));
     if (ImGui::BeginCombo("##instance_combo", cur_name.c_str())) {
         for (const auto& up : instance_manager_.all()) {
             bool sel = (cur_inst == up.get());
@@ -986,9 +1566,9 @@ void Launcher::draw_play_page(const L10n& L) {
         }
         ImGui::EndCombo();
     }
-    ImVec2 btn_size(small_btn_w, 0);
+    ImVec2 btn_size(small_btn_w, small_btn_w);
     ImGui::SameLine();
-    if (ImGui::Button("+", btn_size)) {
+    if (MinecraftButton("+", btn_size, mc_secondary())) {
         std::snprintf(instance_name_buf_, sizeof(instance_name_buf_), "New Instance");
         ImGui::OpenPopup("Create Instance");
     }
@@ -998,7 +1578,8 @@ void Launcher::draw_play_page(const L10n& L) {
         ImGui::InputText("##inst_name", instance_name_buf_, sizeof(instance_name_buf_));
 
         std::string new_name(instance_name_buf_);
-        bool invalid_chars = (new_name.find_first_of("\\/:*?\"<>|") != std::string::npos || new_name == "." || new_name == "..");
+        bool invalid_chars = (new_name.find_first_of("\\/:*?\"<>|") != std::string::npos ||
+                              new_name == "." || new_name == "..");
         bool is_empty = new_name.empty();
         bool exists = (instance_manager_.find(new_name) != nullptr);
 
@@ -1015,7 +1596,7 @@ void Launcher::draw_play_page(const L10n& L) {
         bool can_create = !is_empty && !invalid_chars && !exists;
         if (!can_create) ImGui::BeginDisabled();
 
-        if (ImGui::Button("Create", ImVec2(120, 0))) {
+        if (MinecraftButton("Create", ImVec2(120, 0), mc_primary())) {
             std::string seed_v = config_.selected_version.empty() ? "1.20.1" : config_.selected_version;
             Instance* ni = instance_manager_.create(new_name, seed_v, seed_v, config_.mod_loader);
             if (ni) {
@@ -1038,15 +1619,14 @@ void Launcher::draw_play_page(const L10n& L) {
         if (!can_create) ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(120, 0))) {
+        if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary()))
             ImGui::CloseCurrentPopup();
-        }
         ImGui::EndPopup();
     }
     ImGui::SameLine();
     bool can_delete = (cur_inst != nullptr) && (instance_manager_.all().size() > 1) && !is_working;
     if (!can_delete) ImGui::BeginDisabled();
-    if (ImGui::Button("-", btn_size)) ImGui::OpenPopup("Delete Instance");
+    if (MinecraftButton("-", btn_size, mc_secondary())) ImGui::OpenPopup("Delete Instance");
     if (!can_delete) ImGui::EndDisabled();
 
     if (ImGui::BeginPopupModal("Delete Instance", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -1057,13 +1637,14 @@ void Launcher::draw_play_page(const L10n& L) {
             ImGui::Checkbox("Delete permanently (skip trash)", &permanent_delete);
 
             if (!permanent_delete) {
-                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Instance will be moved to ~/.murgi/trash/");
+                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f),
+                                   "Instance will be moved to ~/.murgi/trash/");
             } else {
                 ImGui::TextColored(kError, "WARNING: All mods and saves will be permanently deleted!");
             }
 
             ImGui::Separator();
-            if (ImGui::Button("Yes, Delete", ImVec2(120, 0))) {
+            if (MinecraftButton("Yes, Delete", ImVec2(120, 0), mc_active())) {
                 instance_manager_.remove(cur_inst->name, permanent_delete);
                 permanent_delete = false;
 
@@ -1079,142 +1660,17 @@ void Launcher::draw_play_page(const L10n& L) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(120, 0))) {
+            if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary())) {
                 permanent_delete = false;
                 ImGui::CloseCurrentPopup();
             }
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine(0, 12);
-    ImGui::Text("Instance");
-    ImGui::Dummy(ImVec2(0, 6));
 
-    // ── Hero card: account, version, RAM, PLAY ───────────────────────────
-    card_begin("##hero");
+    ImGui::Dummy(ImVec2(0, 8));
 
-    // Account switcher + inline Microsoft action.
-    int cur_acc = config_.account_type == 1 ? 1 : 0;
-    int msa_st = msa_state_.load();
-    bool signed_in = false;
-    std::string signed_name, ms_msg;
-    {
-        std::lock_guard<std::mutex> lk(msa_mutex_);
-        signed_in = ms_signed_in_;
-        signed_name = ms_session_.name;
-        ms_msg = msa_message_;
-    }
-    std::string acc_label = cur_acc == 1 ? L.account_microsoft : L.account_offline;
-    std::string act_label;
-    if (cur_acc == 1)
-        act_label = signed_in ? L.sign_out : (msa_st == 1 ? std::string("Cancel") : L.sign_in_ms);
-
-    ImGui::TextUnformatted(L.account.c_str());
-    ImGui::SameLine();
-    if (cur_acc == 1) {
-        const float act_w = ImGui::CalcTextSize(act_label.c_str()).x + 24.0f;
-        ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - act_w - st.ItemSpacing.x));
-    } else {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-    }
-    if (ImGui::BeginCombo("##account_combo", acc_label.c_str())) {
-        if (ImGui::Selectable(L.account_offline.c_str(), cur_acc == 0)) {
-            config_.account_type = 0;
-            save_settings();
-        }
-        if (cur_acc == 0) ImGui::SetItemDefaultFocus();
-        if (ImGui::Selectable(L.account_microsoft.c_str(), cur_acc == 1)) {
-            config_.account_type = 1;
-            save_settings();
-        }
-        if (cur_acc == 1) ImGui::SetItemDefaultFocus();
-        ImGui::EndCombo();
-    }
-    if (cur_acc == 1) {
-        ImGui::SameLine();
-        const ImVec4& ab = signed_in ? kCard : kAccent;
-        const ImVec4& ah = signed_in ? kCardHover : kAccentHi;
-        const ImVec4& aa = signed_in ? kCardActive : kAccentDk;
-        if (SmoothButton(act_label.c_str(), ab, ah, aa,
-                         ImVec2(ImGui::CalcTextSize(act_label.c_str()).x + 24.0f, 0))) {
-            if (signed_in) sign_out_microsoft();
-            else if (msa_st == 1) cancel_microsoft_sign_in();
-            else start_microsoft_sign_in();
-        }
-    }
-
-    // Microsoft session status (device code / waiting / error).
-    if (cur_acc == 1) {
-        if (signed_in) {
-            char buf[128];
-            std::snprintf(buf, sizeof(buf), L.ms_signed_in_fmt.c_str(), signed_name.c_str());
-            ImGui::TextColored(kAccentHi, "%s", buf);
-        } else if (msa_st == 1) {
-            if (!ms_msg.empty()) ImGui::TextWrapped("%s", ms_msg.c_str());
-            ImGui::TextDisabled("%s", L.ms_waiting.c_str());
-        } else if (msa_st == 3 && !ms_msg.empty()) {
-            char buf[256];
-            std::snprintf(buf, sizeof(buf), L.ms_error_fmt.c_str(), ms_msg.c_str());
-            ImGui::TextColored(kError, "%s", buf);
-        }
-    }
-
-    // Nickname (offline/local account).
-    auto nick_filter = [](ImGuiInputTextCallbackData* data) -> int {
-        ImWchar c = data->EventChar;
-        if (c > 127) return 1;
-        if (!nickname_char_ok(static_cast<unsigned char>(c))) return 1;
-        return 0;
-    };
-    ImGui::TextUnformatted(L.nickname.c_str());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputText("##nickname", nickname_buf_, sizeof(nickname_buf_),
-                     ImGuiInputTextFlags_CallbackCharFilter, nick_filter, nullptr);
-    if (ImGui::IsItemEdited()) {
-        std::string clean = sanitize_nickname(nickname_buf_);
-        if (clean != nickname_buf_) {
-            std::snprintf(nickname_buf_, sizeof(nickname_buf_), "%s", clean.c_str());
-            ++invalid_nick_drops_;
-        }
-    }
-
-    // Quick version selector.
-    ImGui::TextUnformatted(L.version.c_str());
-    ImGui::SameLine();
-    if (!release_versions_.empty()) {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##version_combo", config_.selected_version.c_str())) {
-            for (const auto& ver : release_versions_) {
-                bool is_selected = (ver == config_.selected_version);
-                if (ImGui::Selectable(ver.c_str(), is_selected)) {
-                    config_.selected_version = ver;
-                    if (version_supports_fabric(ver)) {
-                        config_.mod_loader = preferred_mod_loader_;
-                    } else {
-                        config_.mod_loader = ModLoader::Vanilla;
-                    }
-                    save_settings();
-                }
-                if (is_selected) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHi);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccentDk);
-        ImGui::Button(L.reload.c_str());
-        ImGui::PopStyleColor(3);
-        if (ImGui::IsItemClicked()) reload_versions();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, kError);
-        ImGui::TextWrapped("%s", L.versions_failed.c_str());
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.versions_failed_tip.c_str());
-    }
-
-    // Live RAM slider (default 3072 MB).
+    // ── Live RAM slider (default 3072 MB) ────────────────────────────────
     ImGui::TextUnformatted(L.memory_alloc.c_str());
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -1229,7 +1685,7 @@ void Launcher::draw_play_page(const L10n& L) {
 
     ImGui::Dummy(ImVec2(0, 6));
 
-    // Status + prominent PLAY button / live progress bar.
+    // ── Status + prominent PLAY button / live progress bar ───────────────
     std::string status_line;
     float pr = 0.0f;
     {
@@ -1253,7 +1709,7 @@ void Launcher::draw_play_page(const L10n& L) {
             int eta = download_eta_seconds();
             ImGui::SameLine();
             if (eta < 0) {
-                ImGui::TextUnformatted("  —");
+                ImGui::TextUnformatted("  \xE2\x80\x94");
             } else if (eta > 0) {
                 int m = eta / 60;
                 int s2 = eta % 60;
@@ -1262,17 +1718,20 @@ void Launcher::draw_play_page(const L10n& L) {
                 ImGui::Text("  %s", ebuf);
             }
         }
-        ImGui::ProgressBar(pr, ImVec2(-FLT_MIN, 20));
+        ImGui::ProgressBar(pr, ImVec2(-FLT_MIN, 24));
     } else {
         if (!status_line.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("%s", status_line.c_str());
             ImGui::PopStyleColor();
         }
-        if (SmoothButton(L.play.c_str(), kAccent, kAccentHi, kAccentDk,
-                         ImVec2(-FLT_MIN, 48))) {
+        ImGui::Dummy(ImVec2(0, 4));
+        // The big emerald PLAY — tactile bevel, hover tick, two-note chime.
+        if (MinecraftButton(L.play.c_str(), ImVec2(-FLT_MIN, 54.0f), mc_primary(),
+                            /*hover_tick=*/true, /*text_scale=*/1.35f)) {
             config_.nickname = nickname_buf_;
             save_settings();
+            ui_sounds::play_launch();
             handle_play_button();
         }
     }
@@ -1302,20 +1761,13 @@ void Launcher::draw_play_page(const L10n& L) {
         config_.mod_loader = ModLoader::Vanilla;
 
     if (any_loader_ok) {
-        const char* loader_label = "Vanilla";
-        if (config_.mod_loader == ModLoader::Fabric) loader_label = "Fabric";
-        else if (config_.mod_loader == ModLoader::Forge) loader_label = "Forge";
-        else if (config_.mod_loader == ModLoader::Quilt) loader_label = "Quilt";
-        else if (config_.mod_loader == ModLoader::NeoForge) loader_label = "NeoForge";
-
-        if (ImGui::BeginCombo("##loader_combo", loader_label)) {
+        if (ImGui::BeginCombo("##loader_combo", loader_str(config_.mod_loader))) {
             if (ImGui::Selectable("Vanilla", config_.mod_loader == ModLoader::Vanilla)) {
                 config_.mod_loader = ModLoader::Vanilla;
                 preferred_mod_loader_ = ModLoader::Vanilla;
                 save_settings();
             }
             if (config_.mod_loader == ModLoader::Vanilla) ImGui::SetItemDefaultFocus();
-
             if (fabric_ok) {
                 if (ImGui::Selectable("Fabric", config_.mod_loader == ModLoader::Fabric)) {
                     config_.mod_loader = ModLoader::Fabric;
@@ -1324,7 +1776,6 @@ void Launcher::draw_play_page(const L10n& L) {
                 }
                 if (config_.mod_loader == ModLoader::Fabric) ImGui::SetItemDefaultFocus();
             }
-
             if (forge_ok) {
                 if (ImGui::Selectable("Forge", config_.mod_loader == ModLoader::Forge)) {
                     config_.mod_loader = ModLoader::Forge;
@@ -1332,16 +1783,13 @@ void Launcher::draw_play_page(const L10n& L) {
                 }
                 if (config_.mod_loader == ModLoader::Forge) ImGui::SetItemDefaultFocus();
             }
-
             if (quilt_ok) {
                 if (ImGui::Selectable("Quilt", config_.mod_loader == ModLoader::Quilt)) {
                     config_.mod_loader = ModLoader::Quilt;
-                    preferred_mod_loader_ = ModLoader::Quilt;
                     save_settings();
                 }
                 if (config_.mod_loader == ModLoader::Quilt) ImGui::SetItemDefaultFocus();
             }
-
             if (neoforge_ok) {
                 if (ImGui::Selectable("NeoForge", config_.mod_loader == ModLoader::NeoForge)) {
                     config_.mod_loader = ModLoader::NeoForge;
@@ -1378,10 +1826,7 @@ void Launcher::draw_play_page(const L10n& L) {
                                 : launcher_paths::minecraft_dir() / "mods";
             std::error_code ec;
             fs::create_directories(mods, ec);
-            const auto mods_u8 = mods.u8string();
-            const std::string mods_path_utf8(reinterpret_cast<const char*>(mods_u8.data()),
-                                             mods_u8.size());
-            JavaLauncher::open_url(mods_path_utf8);
+            JavaLauncher::open_url(u8s(mods));
         };
         auto open_resource_packs = [&]() {
             fs::path rp = instance_manager_.get_selected()
@@ -1389,35 +1834,115 @@ void Launcher::draw_play_page(const L10n& L) {
                               : launcher_paths::minecraft_dir() / "resourcepacks";
             std::error_code ec;
             fs::create_directories(rp, ec);
-            const auto rp_u8 = rp.u8string();
-            const std::string rp_path_utf8(reinterpret_cast<const char*>(rp_u8.data()),
-                                           rp_u8.size());
-            JavaLauncher::open_url(rp_path_utf8);
+            JavaLauncher::open_url(u8s(rp));
         };
 
         const bool has_mods_button = (config_.mod_loader == ModLoader::Fabric ||
                                       config_.mod_loader == ModLoader::Forge ||
                                       config_.mod_loader == ModLoader::Quilt ||
                                       config_.mod_loader == ModLoader::NeoForge);
+        ImGui::Dummy(ImVec2(0, 4));
         if (has_mods_button) {
-            const float half = row_item_width(2);
-            if (SmoothButton(L.my_mods.c_str(), kCard, kCardHover, kCardActive, ImVec2(half, 0)))
+            const float half2 = row_item_width(2);
+            if (MinecraftButton(L.my_mods.c_str(), ImVec2(half2, 0), mc_secondary())) {
                 open_mods_dir();
+            }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.my_mods_tip.c_str());
             ImGui::SameLine();
-            if (SmoothButton(L.resource_packs.c_str(), kCard, kCardHover, kCardActive, ImVec2(half, 0)))
+            if (MinecraftButton(L.resource_packs.c_str(), ImVec2(half2, 0), mc_secondary())) {
                 open_resource_packs();
+            }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.rp_tip.c_str());
         } else {
-            if (SmoothButton(L.resource_packs.c_str(), kCard, kCardHover, kCardActive, ImVec2(-FLT_MIN, 0)))
+            if (MinecraftButton(L.resource_packs.c_str(), ImVec2(-FLT_MIN, 0), mc_secondary())) {
                 open_resource_packs();
+            }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.rp_tip.c_str());
         }
     }
     card_end();
 }
 
-// ── Page: Versions & Snapshots browser ───────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════════
+// INSTANCES — card grid with Select / Duplicate / Repair / Open Folder
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_instances_page(const L10n& L, const L10nB& B) {
+    using namespace ui_polish;
+    panel_indent();
+    page_title(B.tab_instances.c_str());
+    (void)L;
+
+    const auto& all = instance_manager_.all();
+    if (all.empty()) {
+        ImGui::TextDisabled("%s", B.inst_none.c_str());
+        return;
+    }
+
+    Instance* sel = instance_manager_.get_selected();
+    int idx = 0;
+    for (const auto& up : all) {
+        if (idx % 2 == 1) ImGui::SameLine();
+        ImGui::BeginChild(("##inst_" + up->name).c_str(),
+                          ImVec2(row_item_width(2), 0),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+
+        ImGui::TextColored(ImVec4(0.87f, 0.88f, 0.93f, 1.0f), "%s", up->name.c_str());
+        if (sel == up.get()) {
+            ImGui::SameLine();
+            ImGui::TextColored(kAccent, "%s", B.inst_active.c_str());
+        }
+        ImGui::TextDisabled("%s  •  %s  •  %d MB", up->mc_version.c_str(),
+                            loader_str(up->mod_loader), up->memory_mb);
+        ImGui::Dummy(ImVec2(0, 4));
+
+        const float bw = row_item_width(2);
+        const ImVec2 bsz(bw, 0.0f);
+
+        const bool is_sel = (sel == up.get());
+        if (is_sel) ImGui::BeginDisabled();
+        if (MinecraftButton(B.inst_select.c_str(), bsz, mc_primary())) {
+            instance_manager_.set_selected(up.get());
+            config_.selected_version = up->mc_version;
+            config_.mod_loader = up->mod_loader;
+            config_.memory_mb = up->memory_mb;
+            for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
+                if (RAM_OPTIONS[i] == up->memory_mb) { memory_index_ = i; break; }
+            save_settings();
+        }
+        if (is_sel) ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (MinecraftButton(B.inst_duplicate.c_str(), bsz, mc_secondary())) {
+            Instance* copy = instance_manager_.create(up->name + " (copy)", up->mc_version,
+                                                      up->version_id, up->mod_loader);
+            if (copy) {
+                copy->memory_mb = up->memory_mb;
+                copy->nickname = up->nickname;
+                copy->java_path = up->java_path;
+                copy->save();
+                char msg[512];
+                std::snprintf(msg, sizeof(msg), B.inst_dup_done.c_str(), copy->name.c_str());
+                set_status(msg, -1.0f);
+            }
+        }
+
+        ImGui::Dummy(ImVec2(0, 4));
+        if (MinecraftButton(B.inst_repair.c_str(), bsz, mc_secondary()))
+            repair_instance(up.get());
+        ImGui::SameLine();
+        if (MinecraftButton(B.inst_open.c_str(), bsz, mc_secondary())) {
+            std::error_code ec;
+            fs::create_directories(up->root_path, ec);
+            JavaLauncher::open_url(u8s(up->root_path));
+        }
+
+        ImGui::EndChild();
+        ++idx;
+        if (idx % 2 == 0) ImGui::Dummy(ImVec2(0, 8));
+    }
+    if (idx % 2 == 1) ImGui::Dummy(ImVec2(0, 8));
+}
+
+// ── Version browser table rebuild ─────────────────────────────────────────
 void Launcher::vb_rebuild() {
     vb_list_.clear();
     for (const auto& v : VersionManager::parse_manifest()) {
@@ -1432,33 +1957,62 @@ void Launcher::vb_rebuild() {
     LOG_INFO("Version browser: " << vb_list_.size() << " entries");
 }
 
-void Launcher::draw_versions_page(const L10n& L) {
+// ═══════════════════════════════════════════════════════════════════════
+// VERSIONS — instant search + filter pills + loader selector
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_versions_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
+    panel_indent();
     page_title(L.tab_versions.c_str());
     if (vb_dirty_) vb_rebuild();
 
-    // Search bar + reload.
+    // Search bar + reload (instant re-filter every keystroke).
     ImGui::SetNextItemWidth(std::max(140.0f, ImGui::GetContentRegionAvail().x - 110.0f));
     ImGui::InputTextWithHint("##vsearch", L.search_versions.c_str(),
                              vb_search_, sizeof(vb_search_));
     ImGui::SameLine();
-    if (SmoothButton(L.reload.c_str(), kCard, kCardHover, kCardActive))
-        reload_versions();
+    {
+        const ImVec2 r_sz(ImGui::CalcTextSize(L.reload.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(L.reload.c_str(), r_sz, mc_secondary())) reload_versions();
+    }
 
-    // Filter pills.
+    // Filter pills — chunky Ore bevel, crimson when active.
     const char* pills[5] = {L.filter_all.c_str(), L.filter_releases.c_str(),
                             L.filter_snapshots.c_str(), L.filter_old.c_str(),
                             L.filter_fabric.c_str()};
     for (int i = 0; i < 5; ++i) {
         if (i > 0) ImGui::SameLine();
-        const bool sel = (vb_filter_ == i);
-        const ImVec4 base = sel ? kAccent   : kCard;
-        const ImVec4 hov  = sel ? kAccentHi : kCardHover;
-        const ImVec4 act  = sel ? kAccentDk : kCardActive;
+        const bool act = (vb_filter_ == i);
         const float w = ImGui::CalcTextSize(pills[i]).x + 26.0f;
-        if (SmoothButton(pills[i], base, hov, act, ImVec2(w, 30))) vb_filter_ = i;
+        const std::string lbl = std::string(pills[i]) + "##pill" + std::to_string(i);
+        if (MinecraftButton(lbl.c_str(), ImVec2(w, 30),
+                            act ? mc_active() : mc_secondary(), /*hover_tick=*/true))
+            vb_filter_ = i;
     }
-    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::Dummy(ImVec2(0, 4));
+
+    // ── Loader selector (Vanilla / Fabric / Forge / Quilt / NeoForge) ────
+    ImGui::TextDisabled("%s", B.loader_label.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::BeginCombo("##vl_loader", loader_str(config_.mod_loader))) {
+        if (ImGui::Selectable("Vanilla", config_.mod_loader == ModLoader::Vanilla)) {
+            config_.mod_loader = ModLoader::Vanilla;
+            preferred_mod_loader_ = ModLoader::Vanilla;
+            save_settings();
+        }
+        if (config_.mod_loader == ModLoader::Vanilla) ImGui::SetItemDefaultFocus();
+        if (version_supports_fabric(config_.selected_version)) {
+            if (ImGui::Selectable("Fabric", config_.mod_loader == ModLoader::Fabric)) {
+                config_.mod_loader = ModLoader::Fabric;
+                preferred_mod_loader_ = ModLoader::Fabric;
+                save_settings();
+            }
+            if (config_.mod_loader == ModLoader::Fabric) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Dummy(ImVec2(0, 4));
 
     // Filtered rows.
     std::string needle = vb_search_;
@@ -1525,10 +2079,57 @@ void Launcher::draw_versions_page(const L10n& L) {
     ImGui::EndChild();
 }
 
-// ── Page: FPS Mods ───────────────────────────────────────────────────────
-void Launcher::draw_fps_page(const L10n& L) {
+// ── Installed mods / resource packs directory scan (lazy, file-backed) ───
+void Launcher::refresh_pack_files() {
+    pack_files_dirty_ = false;
+    auto scan = [](const fs::path& dir, const char* ext, std::vector<PackFile>& out) {
+        out.clear();
+        std::error_code ec;
+        const std::string dis_sfx = ".disabled";
+        for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator();
+             it.increment(ec)) {
+            std::error_code ec2;
+            if (!it->is_regular_file(ec2)) continue;
+            const std::string name = it->path().filename().string();
+            std::string low = name;
+            std::transform(low.begin(), low.end(), low.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const bool disabled =
+                low.size() > dis_sfx.size() &&
+                low.compare(low.size() - dis_sfx.size(), dis_sfx.size(), dis_sfx) == 0;
+            const std::string base = disabled ? low.substr(0, low.size() - dis_sfx.size()) : low;
+            const std::string ext_s(ext);
+            if (base.size() <= ext_s.size() ||
+                base.compare(base.size() - ext_s.size(), ext_s.size(), ext_s) != 0)
+                continue;
+            PackFile pf;
+            pf.filename = name;
+            pf.title = name;
+            if (disabled && pf.title.size() > dis_sfx.size())
+                pf.title.erase(pf.title.size() - dis_sfx.size());
+            pf.enabled = !disabled;
+            out.push_back(std::move(pf));
+        }
+        std::sort(out.begin(), out.end(),
+                  [](const PackFile& a, const PackFile& b) { return a.title < b.title; });
+    };
+    const auto sel = instance_manager_.get_selected();
+    const fs::path mods = sel ? sel->mods_dir()
+                              : launcher_paths::minecraft_dir() / "mods";
+    const fs::path rp = sel ? sel->resource_packs_dir()
+                            : launcher_paths::minecraft_dir() / "resourcepacks";
+    scan(mods, ".jar", installed_mods_);
+    scan(rp, ".zip", resource_packs_);
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// FPS & MODS — Ultra FPS Boost pack + installed mods + resource packs
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_fps_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
+    panel_indent();
     page_title(L.tab_fps.c_str());
+    if (pack_files_dirty_) refresh_pack_files();
 
     const bool fabric_ok = version_supports_fabric(config_.selected_version);
     const bool pack_ok = fabric_ok && config_.mod_loader == ModLoader::Fabric &&
@@ -1537,7 +2138,7 @@ void Launcher::draw_fps_page(const L10n& L) {
     card_begin("##fps_pack");
     {
         ImGui::PushStyleColor(ImGuiCol_Text, kText);
-        ImGui::TextUnformatted(L.perf_mods.c_str());
+        ImGui::TextUnformatted(B.fps_boost.c_str());
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.perf_mods_tip.c_str());
 
@@ -1555,8 +2156,8 @@ void Launcher::draw_fps_page(const L10n& L) {
             "Fabric API", "Sodium", "Lithium", "FerriteCore",
             "ImmediatelyFast", "Entity Culling", "ModernFix",
             "BadOptimizations", "More Culling", "Noisium", "Dynamic FPS"};
-        const ImGuiStyle& st = ImGui::GetStyle();
-        const float col_w = (ImGui::GetContentRegionAvail().x - st.ItemSpacing.x) * 0.5f;
+        const ImGuiStyle& st2 = ImGui::GetStyle();
+        const float col_w = (ImGui::GetContentRegionAvail().x - st2.ItemSpacing.x) * 0.5f;
         float col2_x = 0.0f;
         for (int i = 0; i < IM_ARRAYSIZE(kPack); ++i) {
             if (i % 2 == 0) {
@@ -1586,77 +2187,426 @@ void Launcher::draw_fps_page(const L10n& L) {
         if (!is_working) {
             ImGui::Dummy(ImVec2(0, 6));
             const float half = row_item_width(2);
-            if (SmoothButton(L.my_mods.c_str(), kCard, kCardHover, kCardActive, ImVec2(half, 0))) {
+            if (MinecraftButton(L.my_mods.c_str(), ImVec2(half, 0), mc_secondary())) {
                 fs::path mods = instance_manager_.get_selected()
                                     ? instance_manager_.get_selected()->mods_dir()
                                     : launcher_paths::minecraft_dir() / "mods";
                 std::error_code ec;
                 fs::create_directories(mods, ec);
-                const auto u8 = mods.u8string();
-                JavaLauncher::open_url(std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
+                JavaLauncher::open_url(u8s(mods));
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.my_mods_tip.c_str());
             ImGui::SameLine();
-            if (SmoothButton(L.resource_packs.c_str(), kCard, kCardHover, kCardActive, ImVec2(half, 0))) {
+            if (MinecraftButton(L.resource_packs.c_str(), ImVec2(half, 0), mc_secondary())) {
                 fs::path rp = instance_manager_.get_selected()
                                   ? instance_manager_.get_selected()->resource_packs_dir()
                                   : launcher_paths::minecraft_dir() / "resourcepacks";
                 std::error_code ec;
                 fs::create_directories(rp, ec);
-                const auto u8 = rp.u8string();
-                JavaLauncher::open_url(std::string(reinterpret_cast<const char*>(u8.data()), u8.size()));
+                JavaLauncher::open_url(u8s(rp));
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.rp_tip.c_str());
         }
     }
     card_end();
+
+    ImGui::Dummy(ImVec2(0, 10));
+
+    // ── Installed mods (enable/disable = rename .jar ↔ .jar.disabled) ───
+    card_begin("##installed_mods");
+    ImGui::TextUnformatted(B.mods_title.c_str());
+    ImGui::SameLine();
+    {
+        const ImVec2 rs(ImGui::CalcTextSize(L.reload.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(L.reload.c_str(), rs, mc_secondary()))
+            pack_files_dirty_ = true;
+    }
+    ImGui::Dummy(ImVec2(0, 4));
+    if (installed_mods_.empty()) {
+        ImGui::TextDisabled("%s", B.mods_none.c_str());
+    } else {
+        const auto sel = instance_manager_.get_selected();
+        const fs::path mods = sel ? sel->mods_dir()
+                                  : launcher_paths::minecraft_dir() / "mods";
+        for (size_t i = 0; i < installed_mods_.size(); ++i) {
+            PackFile& f = installed_mods_[i];
+            ImGui::PushID((int)i);
+            bool en = f.enabled;
+            if (ImGui::Checkbox(f.title.c_str(), &en)) {
+                std::error_code ec;
+                fs::path from = mods / f.filename;
+                fs::path to = en ? mods / f.title : mods / (f.filename + ".disabled");
+                fs::rename(from, to, ec);
+                if (ec) {
+                    LOG_ERROR("mod toggle failed: " << ec.message());
+                } else {
+                    f.filename = to.filename().string();
+                    f.enabled = en;
+                    LOG_INFO(std::string("mod ") + (en ? "enabled: " : "disabled: ") + f.title);
+                }
+            }
+            if (!f.enabled && ImGui::IsItemHovered())
+                ImGui::SetTooltip("Disabled — rename back to .jar to enable");
+            ImGui::PopID();
+        }
+    }
+    card_end();
+
+    ImGui::Dummy(ImVec2(0, 10));
+
+    // ── Resource packs ───────────────────────────────────────────────────
+    card_begin("##res_packs");
+    ImGui::TextUnformatted(B.rp_title.c_str());
+    ImGui::Dummy(ImVec2(0, 4));
+    if (resource_packs_.empty()) {
+        ImGui::TextDisabled("%s", B.rp_none.c_str());
+    } else {
+        const auto sel = instance_manager_.get_selected();
+        const fs::path rp = sel ? sel->resource_packs_dir()
+                                : launcher_paths::minecraft_dir() / "resourcepacks";
+        for (size_t i = 0; i < resource_packs_.size(); ++i) {
+            PackFile& f = resource_packs_[i];
+            ImGui::PushID((int)i);
+            bool en = f.enabled;
+            if (ImGui::Checkbox(f.title.c_str(), &en)) {
+                std::error_code ec;
+                fs::path from = rp / f.filename;
+                fs::path to = en ? rp / f.title : rp / (f.filename + ".disabled");
+                fs::rename(from, to, ec);
+                if (ec) {
+                    LOG_ERROR("resource pack toggle failed: " << ec.message());
+                } else {
+                    f.filename = to.filename().string();
+                    f.enabled = en;
+                }
+            }
+            ImGui::PopID();
+        }
+    }
+    card_end();
 }
 
-// ── Page: Console (live launcher + game logs) ────────────────────────────
-void Launcher::console_read() {
+// ═══════════════════════════════════════════════════════════════════════
+// WARDROBE — offline skin preview + custom .png selector (stb_image)
+// ═══════════════════════════════════════════════════════════════════════
+namespace {
+int g_skin_w = 64, g_skin_h = 64;   // active skin layout (for UVs)
+
+// Deterministic 64x64 classic Steve-style skin (no external files).
+std::vector<unsigned char> procedural_steve(int& w, int& h) {
+    w = h = 64;
+    std::vector<unsigned char> px(64 * 64 * 4, 0);
+    auto put = [&](int x, int y, int r, int g, int b, int a = 255) {
+        if (x < 0 || x >= 64 || y < 0 || y >= 64) return;
+        const size_t o = ((size_t)y * 64 + x) * 4;
+        px[o] = (unsigned char)r; px[o + 1] = (unsigned char)g;
+        px[o + 2] = (unsigned char)b; px[o + 3] = (unsigned char)a;
+    };
+    const auto fill = [&](int x0, int y0, int fw, int fh, int r, int g, int b) {
+        for (int y = y0; y < y0 + fh; ++y)
+            for (int x = x0; x < x0 + fw; ++x) put(x, y, r, g, b);
+    };
+    const unsigned char skin[3] = {0xB8, 0x82, 0x5C};   // #B8825C
+    const unsigned char shirt[3] = {0x00, 0xA3, 0xA3};  // #00A3A3
+    const unsigned char pants[3] = {0x3B, 0x44, 0x94};  // #3B4494
+
+    // head
+    fill(8, 8, 8, 8, skin[0], skin[1], skin[2]);
+    fill(24, 8, 8, 8, skin[0], skin[1], skin[2]);
+    fill(8, 0, 8, 8, 0x3F, 0x2A, 0x1E);    // hair top
+    fill(0, 8, 8, 8, 0x3F, 0x2A, 0x1E);    // hair left
+    fill(16, 8, 8, 8, 0x3F, 0x2A, 0x1E);   // hair right
+    fill(8, 16, 8, 8, skin[0], skin[1], skin[2]);   // chin
+    fill(24, 16, 8, 8, skin[0], skin[1], skin[2]);
+    fill(11, 12, 2, 2, 255, 255, 255);     // eyes
+    fill(13, 12, 2, 2, 0x3F, 0x5A, 0x9E);
+    fill(11, 13, 2, 2, 255, 255, 255);
+    fill(13, 13, 2, 2, 0x3F, 0x5A, 0x9E);
+
+    // body (front/back/sides/top/bottom)
+    fill(20, 20, 8, 12, shirt[0], shirt[1], shirt[2]);
+    fill(32, 20, 8, 12, shirt[0], shirt[1], shirt[2]);
+    fill(16, 20, 4, 12, (int)shirt[0] * 8 / 10, (int)shirt[1] * 8 / 10, (int)shirt[2] * 8 / 10);
+    fill(28, 20, 4, 12, (int)shirt[0] * 8 / 10, (int)shirt[1] * 8 / 10, (int)shirt[2] * 8 / 10);
+    fill(20, 16, 8, 4, shirt[0], shirt[1], shirt[2]);
+    fill(24, 16, 8, 4, shirt[0], shirt[1], shirt[2]);
+
+    // arms (skin)
+    fill(44, 20, 4, 12, skin[0], skin[1], skin[2]);
+    fill(52, 20, 4, 12, skin[0], skin[1], skin[2]);
+    fill(40, 20, 4, 12, skin[0] * 8 / 10, skin[1] * 8 / 10, skin[2] * 8 / 10);
+    fill(48, 20, 4, 12, skin[0] * 8 / 10, skin[1] * 8 / 10, skin[2] * 8 / 10);
+    fill(44, 16, 4, 4, skin[0], skin[1], skin[2]);
+    fill(48, 16, 4, 4, skin[0], skin[1], skin[2]);
+
+    // legs (pants)
+    fill(4, 20, 4, 12, pants[0], pants[1], pants[2]);
+    fill(12, 20, 4, 12, pants[0], pants[1], pants[2]);
+    fill(0, 20, 4, 12, pants[0] * 8 / 10, pants[1] * 8 / 10, pants[2] * 8 / 10);
+    fill(8, 20, 4, 12, pants[0] * 8 / 10, pants[1] * 8 / 10, pants[2] * 8 / 10);
+    fill(4, 16, 4, 4, pants[0], pants[1], pants[2]);
+    fill(8, 16, 4, 4, pants[0], pants[1], pants[2]);
+    return px;
+}
+} // namespace
+
+void Launcher::ensure_skin_texture() {
+    if (!skin_tex_dirty_) return;
+    skin_tex_dirty_ = false;
+    if (skin_tex_) {
+        glDeleteTextures(1, &skin_tex_);
+        skin_tex_ = 0;
+    }
+    int w = 0, h = 0;
+    std::vector<unsigned char> rgba;
+    std::error_code ec;
+    const fs::path file = launcher_paths::launcher_dir() / "skin.png";
+    if (skin_custom_ && fs::exists(file, ec)) {
+        unsigned char* data = stbi_load(u8s(file).c_str(), &w, &h, nullptr, 4);
+        if (data) {
+            if (w == 64 && (h == 64 || h == 32))
+                rgba.assign(data, data + (size_t)w * h * 4);
+            else
+                set_status(tr2().skin_bad.c_str(), -1.0f);
+            stbi_image_free(data);
+        }
+    }
+    if (rgba.empty()) {
+        rgba = procedural_steve(w, h);
+    }
+    g_skin_w = w;
+    g_skin_h = h;
+    glGenTextures(1, &skin_tex_);
+    glBindTexture(GL_TEXTURE_2D, skin_tex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void Launcher::load_skin_from(const std::string& path, bool custom) {
+    std::error_code ec;
+    if (!custom) {
+        fs::remove(launcher_paths::launcher_dir() / "skin.png", ec);
+        skin_custom_ = false;
+        skin_tex_dirty_ = true;
+        return;
+    }
+    int w = 0, h = 0;
+    unsigned char* data = stbi_load(path.c_str(), &w, &h, nullptr, 4);
+    if (!data || w != 64 || (h != 64 && h != 32)) {
+        if (data) stbi_image_free(data);
+        set_status(tr2().skin_bad.c_str(), -1.0f);
+        return;
+    }
+    stbi_image_free(data);
+    fs::copy_file(path, launcher_paths::launcher_dir() / "skin.png",
+                  fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        set_status("Failed to copy skin: " + ec.message(), -1.0f);
+        return;
+    }
+    skin_custom_ = true;
+    skin_tex_dirty_ = true;
+    char msg[512];
+    std::snprintf(msg, sizeof(msg), tr2().skin_loaded.c_str(),
+                  fs::path(path).filename().string().c_str());
+    set_status(msg, -1.0f);
+}
+
+void Launcher::draw_wardrobe_page(const L10n& L, const L10nB& B) {
+    using namespace ui_polish;
+    panel_indent();
+    page_title(B.skin_title.c_str());
+    (void)L;
+    ensure_skin_texture();
+
+    // ── Preview card (flat paper-doll, pixel-snapped) ────────────────────
+    card_begin("##skin_preview");
+    if (skin_tex_) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float cx = std::floor(p0.x + avail_w * 0.5f);
+        const float top = std::floor(p0.y);
+        const float s = 6.0f;   // 8px skin unit → 48px
+        const float W = (float)g_skin_w, H = (float)g_skin_h;
+        const bool legacy = (g_skin_h == 32);
+
+        struct Part { float u, v, pw, ph, dx, dy; };
+        const Part parts[] = {
+            { 8,  8, 8, 8,  -4.0f, 0.0f},   // head
+            {20, 20, 8, 12, -4.0f, 8.0f},   // body
+            {44, 20, 4, 12,  4.0f, 8.0f},   // right arm
+            {legacy ? 44.0f : 36.0f, legacy ? 20.0f : 52.0f, 4, 12, -8.0f, 8.0f},  // left arm
+            { 4, 20, 4, 12,  0.0f, 20.0f},  // right leg
+            {legacy ? 4.0f : 20.0f, legacy ? 20.0f : 52.0f, 4, 12, -4.0f, 20.0f}, // left leg
+        };
+        for (const Part& pt : parts) {
+            const ImVec2 a(cx + pt.dx * s, top + pt.dy * s);
+            const ImVec2 b(a.x + pt.pw * s, a.y + pt.ph * s);
+            dl->AddImage(ImTextureID(skin_tex_), a, b,
+                         ImVec2(pt.u / W, pt.v / H),
+                         ImVec2((pt.u + pt.pw) / W, (pt.v + pt.ph) / H));
+            dl->AddRect(a, b, IM_COL32(14, 15, 18, 255));
+        }
+        // hat overlay for depth (head layer).
+        const ImVec2 ha(cx - 4.0f * s, top);
+        dl->AddImage(ImTextureID(skin_tex_), ha, ImVec2(ha.x + 8 * s, ha.y + 8 * s),
+                     ImVec2(40.0f / W, 8.0f / H), ImVec2(48.0f / W, 16.0f / H));
+        ImGui::Dummy(ImVec2(0, 32.0f * s));
+    } else {
+        ImGui::TextDisabled("Building skin preview...");
+        ImGui::Dummy(ImVec2(0, 160));
+    }
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::TextDisabled("%s", B.skin_hint.c_str());
+    card_end();
+
+    ImGui::Dummy(ImVec2(0, 10));
+
+    // ── Selector card ────────────────────────────────────────────────────
+    card_begin("##skin_select");
+    static char skin_path_buf_[1024] = "";
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##skin_path", "C:\\path\\to\\skin.png  (or  ~/skin.png)",
+                             skin_path_buf_, sizeof(skin_path_buf_));
+    ImGui::Dummy(ImVec2(0, 4));
+    {
+        const ImVec2 load_sz(ImGui::CalcTextSize(B.skin_load.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(B.skin_load.c_str(), load_sz, mc_primary()))
+            if (skin_path_buf_[0]) load_skin_from(skin_path_buf_, true);
+        ImGui::SameLine(0, 8);
+        const ImVec2 reset_sz(ImGui::CalcTextSize(B.skin_reset.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(B.skin_reset.c_str(), reset_sz, mc_secondary()))
+            load_skin_from("", false);
+        ImGui::SameLine(0, 8);
+        const ImVec2 folder_sz(ImGui::CalcTextSize(B.skin_open.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(B.skin_open.c_str(), folder_sz, mc_secondary())) {
+            std::error_code ec;
+            fs::create_directories(launcher_paths::launcher_dir(), ec);
+            JavaLauncher::open_url(u8s(launcher_paths::launcher_dir()));
+        }
+    }
+    std::string status_line;
+    {
+        std::lock_guard<std::mutex> lk(status_mutex_);
+        status_line = status_text;
+    }
+    if (!status_line.empty() &&
+        (status_line.find("Skin") != std::string::npos ||
+         status_line.find("skin") != std::string::npos ||
+         status_line.find("Invalid") != std::string::npos)) {
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::TextDisabled("%s", status_line.c_str());
+    }
+    card_end();
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// CONSOLE — live color-coded log + Copy Log + Clear
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::console_read_from(int src) {
     console_last_read_ = ImGui::GetTime();
     console_lines_.clear();
-    const fs::path p = (console_src_ == 0)
+    const fs::path p = (src == 0)
         ? fs::path(logger::log_file_path())
         : launcher_paths::launcher_dir() / "game.log";
     std::ifstream in(p, std::ios::binary);
-    if (!in) return;
+    if (!in) { console_mark_[src] = 0; return; }
     in.seekg(0, std::ios::end);
     const std::streamoff sz = in.tellg();
+
+    auto push_lines = [this](std::string data, bool drop_head) {
+        std::istringstream ss(data);
+        std::string line;
+        bool first = true;
+        while (std::getline(ss, line)) {
+            if (first && drop_head) { first = false; continue; }
+            first = false;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (!line.empty()) console_lines_.push_back(std::move(line));
+        }
+        constexpr size_t kMaxLines = 4000;
+        if (console_lines_.size() > kMaxLines)
+            console_lines_.erase(console_lines_.begin(),
+                                 console_lines_.begin() +
+                                 static_cast<std::ptrdiff_t>(console_lines_.size() - kMaxLines));
+    };
+
+    const std::streamoff mark = console_mark_[src];
+    if (mark > 0 && mark <= sz) {
+        if (mark == sz) return;   // nothing new (Clear() view stays clear)
+        // Incremental append from the last byte we showed. Only drop the
+        // first fragment when the mark landed mid-line.
+        bool drop_head = false;
+        if (mark > 0) {
+            in.clear();
+            in.seekg(mark - 1);
+            char prev = 0;
+            if (in.get(prev)) drop_head = (prev != '\n');
+        }
+        in.clear();
+        in.seekg(mark);
+        std::string data((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+        push_lines(std::move(data), drop_head);
+        console_mark_[src] = sz;
+        return;
+    }
+    // Full tail read (first open / file shrank / mark reset).
     const std::streamoff take = std::min<std::streamoff>(sz, 128 * 1024);
-    if (take <= 0) return;
+    if (take <= 0) { console_mark_[src] = sz; return; }
+    in.clear();
     in.seekg(sz - take);
     std::string data((std::istreambuf_iterator<char>(in)),
                      std::istreambuf_iterator<char>());
     in.close();
-
-    std::istringstream ss(data);
-    std::string line;
-    bool first = true;
-    while (std::getline(ss, line)) {
-        if (first && take < sz) { first = false; continue; }  // partial head line
-        first = false;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        console_lines_.push_back(std::move(line));
-    }
-    constexpr size_t kMaxLines = 4000;
-    if (console_lines_.size() > kMaxLines)
-        console_lines_.erase(console_lines_.begin(),
-                             console_lines_.begin() +
-                                 static_cast<std::ptrdiff_t>(console_lines_.size() - kMaxLines));
+    push_lines(std::move(data), take < sz);   // drop partial head line
+    console_mark_[src] = sz;
 }
 
-void Launcher::draw_console_page(const L10n& L) {
+void Launcher::console_read() { console_read_from(console_src_); }
+
+void Launcher::draw_console_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
+    panel_indent();
     page_title(L.tab_console.c_str());
 
+    // ── Toolbar: source, reload, copy, clear, autoscroll ─────────────────
     const char* srcs[2] = {L.console_src_launcher.c_str(), L.console_src_game.c_str()};
     ImGui::SetNextItemWidth(240);
     if (ImGui::Combo("##console_src", &console_src_, srcs, 2))
         console_last_read_ = -1.0;
     ImGui::SameLine();
-    if (SmoothButton(L.console_reload.c_str(), kCard, kCardHover, kCardActive))
-        console_last_read_ = -1.0;
+    {
+        const ImVec2 rs(ImGui::CalcTextSize(L.console_reload.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(L.console_reload.c_str(), rs, mc_secondary()))
+            console_last_read_ = -1.0;
+        ImGui::SameLine(0, 8);
+        const ImVec2 cs(ImGui::CalcTextSize(B.copy_log.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(B.copy_log.c_str(), cs, mc_secondary())) {
+            std::string joined;
+            for (const auto& l : console_lines_) { joined += l; joined += '\n'; }
+            ImGui::SetClipboardText(joined.c_str());
+            set_status(B.log_copied, -1.0f);
+        }
+        ImGui::SameLine(0, 8);
+        const ImVec2 xs(ImGui::CalcTextSize(B.clear_log.c_str()).x + 24.0f, 0.0f);
+        if (MinecraftButton(B.clear_log.c_str(), xs, mc_secondary())) {
+            const fs::path p = (console_src_ == 0)
+                ? fs::path(logger::log_file_path())
+                : launcher_paths::launcher_dir() / "game.log";
+            std::error_code ec;
+            const auto sz = fs::file_size(p, ec);
+            console_mark_[console_src_] = ec ? 0 : (std::streamoff)sz;
+            console_lines_.clear();
+            console_last_read_ = ImGui::GetTime();
+        }
+    }
     ImGui::SameLine();
     ImGui::Checkbox(L.console_autoscroll.c_str(), &console_autoscroll_);
     ImGui::Dummy(ImVec2(0, 4));
@@ -1665,6 +2615,7 @@ void Launcher::draw_console_page(const L10n& L) {
     if (console_last_read_ < 0.0 || now - console_last_read_ > 0.4)
         console_read();
 
+    // ── Log view (color-coded: errors red, warnings amber, debug grey) ───
     ImGui::BeginChild("##console_out", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (console_lines_.empty()) {
         ImGui::TextDisabled("%s", L.console_empty.c_str());
@@ -1672,8 +2623,12 @@ void Launcher::draw_console_page(const L10n& L) {
         ImGuiListClipper clip;
         clip.Begin(static_cast<int>(console_lines_.size()));
         while (clip.Step()) {
-            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i)
-                ImGui::TextUnformatted(console_lines_[i].c_str());
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const std::string& line = console_lines_[i];
+                ImGui::PushStyleColor(ImGuiCol_Text, console_line_color(line));
+                ImGui::TextUnformatted(line.c_str());
+                ImGui::PopStyleColor();
+            }
         }
         if (console_autoscroll_) {
             g_ss.target = ImGui::GetScrollMaxY();
@@ -1684,17 +2639,83 @@ void Launcher::draw_console_page(const L10n& L) {
     ImGui::EndChild();
 }
 
-// ── Page: Settings ───────────────────────────────────────────────────────
-void Launcher::draw_settings_page(const L10n& L) {
+// ── Repair: delete .complete markers so the pack verifies + reinstalls ───
+void Launcher::repair_instance(Instance* inst) {
+    if (!inst || is_working) return;
+    if (aux_thread_.joinable()) aux_thread_.join();
+    is_working = true;
+    set_status(sfmt(tr2().inst_repairing, inst->name), 0.1f);
+    aux_thread_ = std::thread([this, inst] {
+        const std::string vid = inst->mc_version;
+        std::error_code ec;
+        if (!vid.empty()) {
+            fs::remove(launcher_paths::shared_versions_dir() / vid / ".complete", ec);
+            fs::remove(launcher_paths::shared_versions_dir() / inst->mc_version / ".complete", ec);
+        }
+        set_status("Verifying files...", 0.4f);
+        try {
+            MinecraftInstaller::install(vid);
+            if (inst->mod_loader == ModLoader::Fabric &&
+                MinecraftInstaller::supportsPerformanceMods(vid)) {
+                set_status("Installing Fabric loader...", 0.8f);
+                MinecraftInstaller::installFabric(vid);
+            }
+            set_status(sfmt(tr2().inst_repair_done, inst->name), -1.0f);
+        } catch (const std::exception& e) {
+            set_status(std::string("Repair failed: ") + e.what(), -1.0f);
+        }
+        is_working = false;
+    });
+}
+
+// ── Minimize while the game runs; restore when it closes ─────────────────
+void Launcher::start_game_watcher() {
+    // Self-contained thread: never blocks the caller (it may still be
+    // waiting on a previous game's exit).
+    if (watcher_.joinable()) watcher_.detach();
+    watcher_ = std::thread([pid_file = u8s(launcher_paths::launcher_dir() / "last_game.pid")] {
+        // Wait for the game process to actually start.
+        long long pid = 0;
+        for (int i = 0; i < 400 && pid <= 0; ++i) {
+            std::ifstream pf(pid_file);
+            if (pf) pf >> pid;
+            if (pid <= 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (pid <= 0) { g_game_exited = true; return; }
+#ifdef _WIN32
+        HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+        if (h) {
+            WaitForSingleObject(h, INFINITE);
+            CloseHandle(h);
+        }
+#else
+        for (int i = 0; i < 36000; ++i) {   // ~2.5 h at 250 ms
+            pid_t r = waitpid((pid_t)pid, nullptr, WNOHANG);
+            if (r == (pid_t)pid || r < 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+#endif
+        std::error_code ec;
+        fs::remove(pid_file, ec);
+        g_game_exited = true;
+    });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// SETTINGS — language, account, potato, Java path, JVM flags, UI sounds
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_settings_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
+    panel_indent();
     page_title(L.settings.c_str());
 
     card_begin("##settings_card");
 
+    // Language.
     ImGui::TextUnformatted(L.language.c_str());
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
-    const char* langs[] = {"English", "Русский"};
+    const char* langs[] = {"English", "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9"};
     int cur_lang = static_cast<int>(lang_.load());
     if (ImGui::Combo("##lang", &cur_lang, langs, IM_ARRAYSIZE(langs))) {
         lang_ = static_cast<UiLang>(cur_lang);
@@ -1742,12 +2763,18 @@ void Launcher::draw_settings_page(const L10n& L) {
             char buf[128];
             std::snprintf(buf, sizeof(buf), L.ms_signed_in_fmt.c_str(), signed_name.c_str());
             ImGui::TextWrapped("%s", buf);
-            if (SmoothButton(L.sign_out.c_str(), kCard, kCardHover, kCardActive))
+            ImGui::SameLine();
+            if (MinecraftButton(L.sign_out.c_str(),
+                                ImVec2(ImGui::CalcTextSize(L.sign_out.c_str()).x + 24.0f, 0.0f),
+                                mc_secondary()))
                 sign_out_microsoft();
         } else if (stt == 1) {
             if (!msg.empty()) ImGui::TextWrapped("%s", msg.c_str());
             ImGui::TextDisabled("%s", L.ms_waiting.c_str());
-            if (SmoothButton("Cancel", kCard, kCardHover, kCardActive))
+            ImGui::SameLine();
+            if (MinecraftButton("Cancel",
+                                ImVec2(ImGui::CalcTextSize("Cancel").x + 24.0f, 0.0f),
+                                mc_secondary()))
                 cancel_microsoft_sign_in();
         } else {
             if (stt == 3 && !msg.empty()) {
@@ -1755,8 +2782,8 @@ void Launcher::draw_settings_page(const L10n& L) {
                 std::snprintf(buf, sizeof(buf), L.ms_error_fmt.c_str(), msg.c_str());
                 ImGui::TextColored(kError, "%s", buf);
             }
-            if (SmoothButton(L.sign_in_ms.c_str(), kAccent, kAccentHi, kAccentDk,
-                             ImVec2(-FLT_MIN, 0)))
+            if (MinecraftButton(L.sign_in_ms.c_str(),
+                                ImVec2(-FLT_MIN, 0), mc_primary()))
                 start_microsoft_sign_in();
         }
     }
@@ -1769,6 +2796,67 @@ void Launcher::draw_settings_page(const L10n& L) {
     if (ImGui::Checkbox(L.extreme_potato.c_str(), &extreme_potato_)) save_settings();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.extreme_tip.c_str());
     ImGui::TextDisabled("%s", L.fps_pack_note.c_str());
+
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0, 4));
+
+    // ── Java path (auto-detect default) ──────────────────────────────────
+    ImGui::TextUnformatted(B.java_path.c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint("##java_path", B.java_path_hint.c_str(),
+                             java_path_buf_, sizeof(java_path_buf_));
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        config_.java_path = java_path_buf_;
+        save_settings();
+    }
+    ImGui::SameLine();
+    if (MinecraftButton(B.java_reset.c_str(),
+                        ImVec2(ImGui::CalcTextSize(B.java_reset.c_str()).x + 24.0f, 0.0f),
+                        mc_secondary())) {
+        config_.java_path.clear();
+        java_path_buf_[0] = '\0';
+        save_settings();
+    }
+
+    ImGui::Dummy(ImVec2(0, 8));
+    ImGui::TextUnformatted(B.jvm_flags.c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextMultiline("##jvm_flags", jvm_flags_buf_, sizeof(jvm_flags_buf_),
+                              ImVec2(-FLT_MIN, 76.0f));
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        jvm_flags_ = jvm_flags_buf_;
+        config_.jvm_flags = jvm_flags_;
+        save_settings();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", B.jvm_flags_hint.c_str());
+
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0, 4));
+
+    // ── UI Sounds + exit-on-launch ───────────────────────────────────────
+    ImGui::Checkbox(B.ui_sounds.c_str(), &ui_sounds_on_);
+    if (ImGui::IsItemEdited()) {
+        ui_sounds::set_enabled(ui_sounds_on_);
+        save_settings();
+    }
+    ImGui::TextUnformatted(B.ui_volume.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(260.0f);
+    if (ImGui::SliderFloat("##ui_vol", &ui_volume_, 0.0f, 1.0f, "%.0f%%")) {
+        ui_sounds::set_volume(ui_volume_);
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
+
+    ImGui::Dummy(ImVec2(0, 8));
+    ImGui::Checkbox(B.exit_on_launch.c_str(), &exit_on_launch_);
+    if (ImGui::IsItemEdited()) {
+        config_.exit_on_launch = exit_on_launch_;
+        save_settings();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", B.exit_on_launch_hint.c_str());
 
     card_end();
 }
@@ -1811,6 +2899,8 @@ void Launcher::handle_play_button() {
     MinecraftInstaller::set_progress_callback(&installer_progress_cb, nullptr);
  
     config_.extreme_potato = extreme_potato_;
+    config_.exit_on_launch = exit_on_launch_;
+    config_.jvm_flags = jvm_flags_;
     Config cfg = config_;
     bool install_mods = (config_.mod_loader == ModLoader::Fabric) &&
                         ultra_fps_checked_ &&
@@ -1835,6 +2925,11 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
     inst->extreme_potato = cfg.extreme_potato;   // transient: read by launch
     inst->ensure_layout();
     inst->save();
+    // Global Java/JVM settings apply only when the instance has none of its
+    // own — applied AFTER save() so they never leak into instance.json.
+    if (inst->java_path.empty() && !cfg.java_path.empty())
+        inst->java_path = cfg.java_path;
+    inst->jvm_flags = cfg.jvm_flags;            // transient: read by launch
     if (MinecraftInstaller::is_cancelled()) {
         is_working = false;
         return;
@@ -1937,7 +3032,10 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
         return;
     }
 
-    hide_window_requested_ = true;
+    // Exit-on-launch (0 MB while playing) vs minimize-and-watch behavior.
+    const bool full_exit = cfg.exit_on_launch;
+    if (full_exit) hide_window_requested_ = true;
+    else iconify_window_requested_ = true;
 
     inst->version_id = launch_version;
     inst->save();
@@ -1948,8 +3046,13 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
                                          use_ms_auth ? &auth : nullptr);
 
     if (launched) {
-        LOG_INFO("Minecraft is running — exiting Murgi Launcher to free all RAM");
-        should_close_ = true;
+        if (full_exit) {
+            LOG_INFO("Minecraft is running — exiting Murgi Launcher to free all RAM");
+            should_close_ = true;
+        } else {
+            LOG_INFO("Minecraft is running — launcher minimized until the game closes");
+            start_game_watcher();
+        }
     } else {
         show_window_requested_ = true;
         set_status(L.launch_failed, 0.0f);
