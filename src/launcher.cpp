@@ -2135,6 +2135,16 @@ void Launcher::draw_fps_page(const L10n& L, const L10nB& B) {
     using namespace ui_polish;
     panel_indent();
     page_title(L.tab_fps.c_str());
+    {
+        // Rescan when the selected instance changes (create/select/delete).
+        static std::string s_last_inst;
+        const auto sel0 = instance_manager_.get_selected();
+        const std::string cur0 = sel0 ? sel0->name : std::string();
+        if (cur0 != s_last_inst) {
+            s_last_inst = cur0;
+            pack_files_dirty_ = true;
+        }
+    }
     if (pack_files_dirty_) refresh_pack_files();
 
     const bool fabric_ok = version_supports_fabric(config_.selected_version);
@@ -2516,6 +2526,11 @@ void Launcher::draw_wardrobe_page(const L10n& L, const L10nB& B) {
 // CONSOLE — live color-coded log + Copy Log + Clear
 // ═══════════════════════════════════════════════════════════════════════
 void Launcher::console_read_from(int src) {
+    static int s_last_src = -1;
+    if (s_last_src != src) {
+        s_last_src = src;
+        console_mark_[src] = 0;   // source switch → full tail of the new log
+    }
     console_last_read_ = ImGui::GetTime();
     console_lines_.clear();
     const fs::path p = (src == 0)
