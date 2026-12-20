@@ -49,6 +49,12 @@ inline void glPixelStorei(unsigned int, int) {}
 inline void glTexImage2D(unsigned int, int, int, int, int, int, unsigned int,
                          unsigned int, const void*) {}
 #endif
+
+// GL 1.2 constant — missing from Windows' classic GL/gl.h (it stops at 1.1),
+// while the Linux syntax-check stub defines nothing at all.
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
  
 #include <nlohmann/json.hpp>
  
