@@ -74,7 +74,14 @@ jobs:
 
       - name: Build (static, standalone)
         continue-on-error: true
-        run: cmake --build build-static
+        run: |
+          cmake --build build-static 2>&1 | tee build-static.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "Static build failed (exit $rc) — falling back to the portable zip."
+            tail -n 40 build-static.log | while IFS= read -r l; do echo "::warning::$l"; done
+            exit "$rc"
+          fi
 
       - name: Verify standalone build
         id: check_static
@@ -97,12 +104,28 @@ jobs:
           echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
           ls -la build-static/ 2>/dev/null || true
 
+      # Uploaded before the dynamic build so a standalone exe is always
+      # delivered even if the fallback build breaks.
+      - name: Upload standalone Murgi.exe
+        if: steps.check_static.outputs.standalone == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Murgi-Windows-x64-standalone
+          path: build-static/Murgi.exe
+
       # ── Attempt 2 (always): dynamic build + DLL bundle ────────────────────
       - name: Configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build
+        run: |
+          cmake --build build 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Dynamic build failed (exit $rc). Last lines:"
+            tail -n 40 build.log | while IFS= read -r l; do echo "::error::$l"; done
+            exit "$rc"
+          fi
 
       - name: Package
         run: |
@@ -133,14 +156,6 @@ jobs:
           cert=$(find /ucrt64 -maxdepth 5 \( -name 'cert.pem' -o -name 'ca-bundle.crt' -o -name 'curl-ca-bundle.crt' \) 2>/dev/null | head -1)
           [ -n "$cert" ] && cp "$cert" cacert.pem
           echo "Bundled files:" && ls -la
-
-      # ── Artifacts ─────────────────────────────────────────────────────────
-      - name: Upload standalone Murgi.exe
-        if: steps.check_static.outputs.standalone == 'yes'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Murgi-Windows-x64-standalone
-          path: build-static/Murgi.exe
 
       - name: Upload portable zip
         uses: actions/upload-artifact@v4
