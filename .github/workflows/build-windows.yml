@@ -47,6 +47,24 @@ jobs:
             mingw-w64-ucrt-x86_64-nlohmann-json
             mingw-w64-ucrt-x86_64-ca-certificates
 
+      # Diagnostics: what does the MSYS2 glfw package actually provide?
+      - name: Diagnose GLFW package
+        run: |
+          {
+            echo "::warning::== libglfw files in /ucrt64/lib =="
+            ls -la /ucrt64/lib/ | grep -i glfw | while IFS= read -r l; do echo "::warning::$l"; done
+            echo "::warning::== glfw cmake configs =="
+            find /ucrt64 -name 'glfw3*.cmake' 2>/dev/null | while IFS= read -r l; do echo "::warning::$l"; done
+            for f in $(find /ucrt64 -name 'glfw3Targets*.cmake' 2>/dev/null); do
+              echo "::warning::--- $f"
+              grep -n -E 'add_library|IMPORTED_LOCATION|IMPORTED_IMPLIB|INTERFACE_LINK_LIBRARIES' "$f" | head -30 | while IFS= read -r l; do echo "::warning::$l"; done
+            done
+            echo "::warning::== symbols in libglfw3.a =="
+            nm -g --defined-only /ucrt64/lib/libglfw3.a 2>/dev/null | grep -m3 'glfwCreateWindow\|glfwSetErrorCallback' | while IFS= read -r l; do echo "::warning::$l"; done
+            echo "::warning::== symbols in libglfw3.dll.a =="
+            nm -g --defined-only /ucrt64/lib/libglfw3.dll.a 2>/dev/null | grep -m3 'glfwCreateWindow\|glfwSetErrorCallback' | while IFS= read -r l; do echo "::warning::$l"; done
+          } || true
+
       # The CA bundle is embedded into the binary at configure time
       # (see CMakeLists.txt, "EMBEDDED TLS CA") and also shipped next to
       # the exe in the portable zip as an override.
@@ -79,7 +97,7 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          cmake --build build-static 2>&1 | tee build-static.log
+          cmake --build build-static --verbose 2>&1 | tee build-static.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -ne 0 ]; then
@@ -131,15 +149,15 @@ jobs:
       - name: Build
         run: |
           set +e
-          cmake --build build 2>&1 | tee build.log
+          cmake --build build --verbose 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -ne 0 ]; then
             tr '\r' '\n' < build.log > build.norm.log
-            echo "::error::Dynamic build failed (exit $rc). Error-like lines:"
-            grep -i -E "error|failed|fatal|undefined|cannot" build.norm.log | head -n 40 | while IFS= read -r l; do echo "::error::dyn: $l"; done || true
-            echo "::error::Dynamic build tail:"
-            tail -n 30 build.norm.log | while IFS= read -r l; do echo "::error::dyn-tail: $l"; done || true
+            echo "::error::Dynamic build failed (exit $rc). glfw/cannot-find lines:"
+            grep -i -E "glfw|cannot find|undefined reference|FAILED:" build.norm.log | head -n 30 | while IFS= read -r l; do echo "::error::dyn: $l"; done || true
+            echo "::error::Other error-like lines:"
+            grep -i -E "error|fatal" build.norm.log | grep -v -i "glfw" | head -n 20 | while IFS= read -r l; do echo "::error::dyn: $l"; done || true
             exit "$rc"
           fi
 
@@ -194,5 +212,5 @@ jobs:
           git config user.name "ci-logs"
           git config user.email "ci-logs@localhost"
           git add -f ci-logs
-          git commit -m "ci logs for run ${GITHUB_RUN_ID}" || exit 0
-          git push -f origin HEAD:refs/heads/ci-logs
+          git commit -m "ci logs for run ${GITHUB_RUN_ID}" || { echo "::warning::ci-logs: nothing to commit"; exit 0; }
+          git push -f origin HEAD:refs/heads/ci-logs 2>&1 | while IFS= read -r l; do echo "::warning::ci-logs push: $l"; done
