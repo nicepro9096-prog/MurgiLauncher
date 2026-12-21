@@ -1,5 +1,5 @@
-; CreatorSS — window / taskbar / Alt-Tab icon resource.
-; GLFW's Win32 backend loads the icon resource named "GLFW_ICON";
+; CreatorSS window / taskbar / Alt-Tab icon resource.
+; The GLFW Win32 backend loads the icon resource named GLFW_ICON;
 ; the numeric id keeps older loaders and Explorer happy as well.
 1 ICON "creatorss.ico"
 GLFW_ICON ICON "creatorss.ico"
