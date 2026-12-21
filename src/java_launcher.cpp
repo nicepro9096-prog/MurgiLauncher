@@ -126,7 +126,7 @@ static std::string to_argfile_encoding(const std::string& utf8, bool& lossy) {
 // =========================================================================
 
 static std::string getOptimizationFlags(int javaVersion, bool extreme_potato) {
-    // [Murgi] Low-overhead G1GC profile tuned for low-spec machines:
+    // [CreatorSS] Low-overhead G1GC profile tuned for low-spec machines:
     // dual-core CPU + integrated graphics + 8 GB of RAM (3 GB heap default).
     // All flags below are valid on Java 8+ (the whole supported range).
     //   - short pauses (50 ms target) for smoother frametimes,
@@ -1001,8 +1001,8 @@ static bool launch_impl(const std::string& nickname_raw,
         replace_all("${user_type}", user_type);
         replace_all("${user_properties}", "{}");
         replace_all("${version_type}", "release");
-        replace_all("${launcher_name}", "Murgi");
-        replace_all("${launcher_version}", "1.0.4");
+        replace_all("${launcher_name}", "CreatorSS");
+        replace_all("${launcher_version}", "1.1.0");
         replace_all("${library_directory}", launcher_paths::shared_libraries_dir().string());
         replace_all("${classpath_separator}", std::string(1, CLASSPATH_SEP));
         replace_all("${natives_directory}", natives_dir.string());
@@ -1062,8 +1062,8 @@ static bool launch_impl(const std::string& nickname_raw,
         while (flags >> f) jvm_args.push_back(f);
     }
     jvm_args.push_back("-Djava.library.path=" + natives_dir.string());
-    jvm_args.push_back("-Dminecraft.launcher.brand=Murgi");
-    jvm_args.push_back("-Dminecraft.launcher.version=1.0.4");
+    jvm_args.push_back("-Dminecraft.launcher.brand=CreatorSS");
+    jvm_args.push_back("-Dminecraft.launcher.version=1.1.0");
     jvm_args.push_back("-Dfile.encoding=UTF-8");
     
     // Читаем arguments.jvm из JSON (сюда попадут -p, --add-modules, --add-opens от NeoForge)

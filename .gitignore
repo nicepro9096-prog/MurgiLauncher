@@ -54,3 +54,7 @@ last_game.pid
 Thumbs.db
 *~
 *.swp
+
+# Inno Setup outputs (CI stages dist/ + writes Output/)
+installer/Output/
+installer/dist/

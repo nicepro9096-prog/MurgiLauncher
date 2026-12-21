@@ -5,10 +5,14 @@
 #include "paths.h"
 #include "curl_tls.h"
 #include "logger.h"
+#include "wallpaper.h"
+#include "updater.h"
+#include "version.h"
  
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
+#include "embedded_fonts.h"
 #include <GLFW/glfw3.h>
 #include <GL/gl.h>
 
@@ -165,7 +169,7 @@ static float control_width(const char* right_label, float reserved = 0.0f) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
-// [Murgi] Procedural UI sound effects — zero external files.
+// [CreatorSS] Procedural UI sound effects — zero external files.
 // Tiny WAV buffers are synthesized once at startup (44.1 kHz mono 16-bit)
 // and played asynchronously with PlaySoundA(SND_MEMORY | SND_ASYNC).
 // ═══════════════════════════════════════════════════════════════════════
@@ -290,7 +294,7 @@ void play_launch() { play(g_chime, true); }   // sync: must finish before exit
 } // namespace ui_sounds
 
 // ═══════════════════════════════════════════════════════════════════════
-// [Murgi] UI polish layer: theme palette, frame-rate-independent hover
+// [CreatorSS] UI polish layer: theme palette, frame-rate-independent hover
 // easing (ImLerp-style), smooth list scrolling and rounded slate cards.
 // Everything here is lightweight — no extra shaders, no per-frame heap
 // traffic — so startup stays instant on Intel HD 520 graphics.
@@ -305,9 +309,16 @@ const ImVec4 kCardActive(0.1882f, 0.1961f, 0.2353f, 1.0f); // #30323C
 const ImVec4 kBorder    (0.5412f, 0.5647f, 0.6196f, 0.40f); // #8A909E
 const ImVec4 kText      (0.9529f, 0.9569f, 0.9647f, 1.0f); // #F3F4F6
 const ImVec4 kMuted     (0.5412f, 0.5647f, 0.6196f, 1.0f); // #8A909E
-const ImVec4 kAccent    (0.8824f, 0.1137f, 0.2824f, 1.0f); // #E11D48
-const ImVec4 kAccentHi  (0.9843f, 0.4431f, 0.5216f, 1.0f); // #FB7185
-const ImVec4 kAccentDk  (0.6863f, 0.0902f, 0.2196f, 1.0f); // pressed crimson
+ImVec4 kAccent    (0.8824f, 0.1137f, 0.2824f, 1.0f); // #E11D48 (live)
+ImVec4 kAccentHi  (0.9843f, 0.4431f, 0.5216f, 1.0f); // #FB7185 (derived once accent moves)
+ImVec4 kAccentDk  (0.6863f, 0.0902f, 0.2196f, 1.0f); // pressed crimson
+static ImVec4 g_accent_target(0.8824f, 0.1137f, 0.2824f, 1.0f);
+inline void set_accent(const ImVec4& c) { g_accent_target = c; }
+
+// Accessibility / Customize globals (written once per frame from settings).
+float g_card_opacity = 0.92f;   // card ChildBg alpha
+bool  g_high_contrast = false;  // borders snap to white
+bool  g_reduce_motion = false;  // all easing becomes instant
 const ImVec4 kError     (0.9765f, 0.4196f, 0.4196f, 1.0f); // #F96B6B
 
 inline ImVec4 mix4(const ImVec4& a, const ImVec4& b, float k) {
@@ -325,7 +336,51 @@ inline ImVec4 brighten(const ImVec4& c, float k = 0.12f) {
 std::vector<std::pair<ImGuiID, float>> g_btn_anim;
 bool g_ui_anim = false;   // set while any easing is still settling this frame
 
+// Smooth accent: lerp kAccent → target, derive hi/dk shades from it.
+// Reduce Motion applies the new accent instantly (no colour animation).
+inline void update_theme(float dt, bool reduce) {
+    const ImVec4& t = g_accent_target;
+    const float d = std::fabs(kAccent.x - t.x) + std::fabs(kAccent.y - t.y) +
+                    std::fabs(kAccent.z - t.z);
+    if (d < 0.0015f) {
+        if (d > 0.0f) {
+            kAccent = t;
+            kAccentHi = mix4(t, ImVec4(1, 1, 1, 1), 0.38f);
+            kAccentDk = mix4(t, ImVec4(0, 0, 0, 1), 0.35f);
+        }
+        return;
+    }
+    const float k = reduce ? 1.0f : 1.0f - std::exp(-9.0f * dt);
+    kAccent = mix4(kAccent, t, k);
+    kAccentHi = mix4(kAccent, ImVec4(1, 1, 1, 1), 0.38f);
+    kAccentDk = mix4(kAccent, ImVec4(0, 0, 0, 1), 0.35f);
+    g_ui_anim = true;
+}
+
+// The ImGui style colours that snapshot the accent at setup_imgui() are
+// refreshed from the live trio — ~16 writes, negligible per frame.
+inline void apply_accent_style(ImGuiStyle& st) {
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.85f);
+    c[ImGuiCol_CheckMark]            = kAccentHi;
+    c[ImGuiCol_SliderGrab]           = kAccent;
+    c[ImGuiCol_SliderGrabActive]     = kAccentHi;
+    c[ImGuiCol_Header]               = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.35f);
+    c[ImGuiCol_HeaderHovered]        = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.55f);
+    c[ImGuiCol_HeaderActive]         = kAccent;
+    c[ImGuiCol_SeparatorHovered]     = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.60f);
+    c[ImGuiCol_SeparatorActive]      = kAccent;
+    c[ImGuiCol_ResizeGrip]           = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.20f);
+    c[ImGuiCol_ResizeGripHovered]    = ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.50f);
+    c[ImGuiCol_ResizeGripActive]     = kAccent;
+    c[ImGuiCol_PlotHistogram]        = kAccent;
+    c[ImGuiCol_PlotHistogramHovered] = kAccentHi;
+    c[ImGuiCol_DragDropTarget]       = kAccentHi;
+    c[ImGuiCol_NavCursor]            = kAccentHi;
+}
+
 inline float ease_t(float cur, bool target, float dt) {
+    if (g_reduce_motion) return target ? 1.0f : 0.0f;   // instant, no motion
     const float k = 1.0f - std::exp(-14.0f * dt);
     return cur + ((target ? 1.0f : 0.0f) - cur) * k;
 }
@@ -335,7 +390,7 @@ inline float ease_t(float cur, bool target, float dt) {
 // 4px bottom shadow lip, subtle inner bevel and a smooth 2px press shift.
 struct McPalette { ImVec4 face, top, lip, hover, text, border; };
 
-inline McPalette mc_primary() {            // PLAY MURGI — emerald green
+inline McPalette mc_primary() {            // PLAY CREATORSS — emerald green
     return McPalette{
         ImVec4(0.2353f, 0.5216f, 0.1529f, 1.0f),  // #3C8527 face
         ImVec4(0.3216f, 0.6471f, 0.2078f, 1.0f),  // #52A535 top highlight
@@ -351,13 +406,14 @@ inline McPalette mc_secondary() {          // sleek dark slate
         ImVec4(0.2275f, 0.2471f, 0.2902f, 1.0f),  // #3A3F4A hover
         kText, ImVec4(0.0588f, 0.0667f, 0.0784f, 1.0f)};
 }
-inline McPalette mc_active() {             // crimson active tab / highlight
+inline McPalette mc_active() {             // active tab / highlight (accent-driven)
     return McPalette{
-        ImVec4(0.8824f, 0.1137f, 0.2824f, 1.0f),  // #E11D48
-        ImVec4(0.9843f, 0.4431f, 0.5216f, 1.0f),  // #FB7185
-        ImVec4(0.6235f, 0.0588f, 0.2078f, 1.0f),  // #9F0F35
-        ImVec4(0.9843f, 0.4431f, 0.5216f, 1.0f),
-        kText, ImVec4(0.4784f, 0.0431f, 0.1608f, 1.0f)};  // #7A0B29
+        kAccent,
+        kAccentHi,
+        kAccentDk,                          // pressed lip
+        kAccentHi,                          // hover
+        kText,
+        mix4(kAccentDk, ImVec4(0, 0, 0, 1), 0.35f)};   // darker outer border
 }
 
 std::vector<std::pair<ImGuiID, float>> g_press_anim;  // press-shift easing
@@ -568,7 +624,8 @@ void ss_apply(ImGuiID id) {
     const float max_y = ImGui::GetScrollMaxY();
     g_ss.target = std::clamp(g_ss.target, 0.0f, max_y);
     if (std::fabs(g_ss.target - cur) > 0.5f) {
-        const float k = 1.0f - std::exp(-16.0f * ImGui::GetIO().DeltaTime);
+        const float k = g_reduce_motion ? 1.0f
+            : 1.0f - std::exp(-16.0f * ImGui::GetIO().DeltaTime);
         ImGui::SetScrollY(cur + (g_ss.target - cur) * k);
         g_ui_anim = true;
     } else {
@@ -577,13 +634,22 @@ void ss_apply(ImGuiID id) {
 }
 
 // Rounded slate card: bordered, padded, auto-height — content never clips.
+// ChildBg alpha follows the Card Opacity slider; High-Contrast Borders
+// snaps the hairline to near-white. Pushes stay balanced across end().
 bool card_begin(const char* id, const ImVec2& pad = ImVec2(18, 14)) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,
+        ImVec4(kCard.x, kCard.y, kCard.z, g_card_opacity));
+    ImGui::PushStyleColor(ImGuiCol_Border,
+        g_high_contrast ? ImVec4(1.0f, 1.0f, 1.0f, 0.90f)
+                        : ImGui::GetStyle().Colors[ImGuiCol_Border]);
     return ImGui::BeginChild(id, ImVec2(0, 0),
                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
 }
 void card_end() {
     ImGui::EndChild();
+    ImGui::PopStyleColor();   // border
+    ImGui::PopStyleColor();   // child bg
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0, 4));
 }
@@ -609,7 +675,7 @@ inline void draw_check(const ImVec2& pos, float s, ImU32 col) {
 
 static const L10n& l10n_en() {
     static const L10n L{
-                "Murgi Launcher", "Language", "Nickname", "Version", "Mod Loader:",
+                "CreatorSS", "Language", "Nickname", "Version", "Mod Loader:",
             "Ultra FPS Profile (one-click)",
         "One-click Fabric performance pack from Modrinth: Sodium, Lithium,\nFerriteCore, ImmediatelyFast, Entity Culling, ModernFix,\nBadOptimizations, More Culling, Noisium, Dynamic FPS\n(+ Fabric API). Every launch also rewrites options.txt for max FPS\non Intel/iGPUs: render distance 6, simulation distance 5, VSync off,\nsmooth lighting off, particles minimal, entity shadows off.",
              "Mods require the Fabric loader (select it above)",
@@ -617,7 +683,7 @@ static const L10n& l10n_en() {
               "My Mods", "Mods folder for this Fabric version.\nDrop your .jar files here — they load on launch.\nEach Minecraft version has its own folder — no mod conflicts.",
          "Fabric for %s is not installed yet — press Play first", "Resource Packs",
                  "Shared resource packs folder (~/.minecraft/resourcepacks).\nDownload a resource pack .zip and put it here —\nit will appear in the in-game resource pack list.",
-          "Memory allocation:", "Selected: %d MB", "PLAY MURGI", "Ready", "Preparing...",
+          "Memory allocation:", "Selected: %d MB", "PLAY CREATORSS", "Ready", "Preparing...",
            "Installing Vanilla %s...", "Installing Fabric for %s...", "Fabric installed: %s",
                "Installation failed: %s", "Installing Ultra FPS mod pack...",
                   "Mods failed (see terminal), launching without them", "Launching %s...",
@@ -625,7 +691,7 @@ static const L10n& l10n_en() {
           "TTF font not found - Russian UI would show question marks (staying English)",
          "Invalid characters removed (A-Z, a-z, 0-9, _ only)",
          "Failed to load versions. Check your internet connection.",
-         "The version list is empty. Click Reload to retry.\nIf the problem persists, see murgi.log.\nOn Windows, make sure cacert.pem is next to the .exe.",
+         "The version list is empty. Click Reload to retry.\nIf the problem persists, see creatorss.log.\nOn Windows, make sure cacert.pem is next to the .exe.",
          "Reload", "Loading versions...", "(%.2f MB/s)", "— %d:%02d left", "checking...",
          "Settings", "Close",
          "Account:", "Offline (local)", "Microsoft",
@@ -653,7 +719,7 @@ static const L10n& l10n_en() {
  
 static const L10n& l10n_ru() {
     static const L10n L{
-                "Murgi Launcher", "Язык", "Никнейм", "Версия", "Загрузчик модов:",
+                "CreatorSS", "Язык", "Никнейм", "Версия", "Загрузчик модов:",
             "Ultra FPS Profile (в один клик)",
         "Один клик — пакет оптимизации Fabric с Modrinth: Sodium, Lithium,\nFerriteCore, ImmediatelyFast, Entity Culling, ModernFix,\nBadOptimizations, More Culling, Noisium, Dynamic FPS\n(+ Fabric API). Каждый запуск переписывает options.txt под максимум FPS\nна встроенной графике: рендер 6, симуляция 5, VSync выключен,\nплавное освещение выкл., частицы минимум, тени сущностей выкл.",
              "Моды требуют загрузчик Fabric (выберите выше)",
@@ -661,7 +727,7 @@ static const L10n& l10n_ru() {
               "Мои моды", "Папка модов этой Fabric-версии.\nКидайте сюда свои .jar — они загрузятся при запуске.\nУ каждой версии своя папка — моды не конфликтуют.",
          "Fabric для %s ещё не установлена — сначала нажмите Play", "Ресурспаки",
                  "Общая папка ресурспаков (~/.minecraft/resourcepacks).\nСкачайте .zip ресурспака и положите сюда —\nон появится в списке в настройках игры.",
-          "Выделение памяти:", "Выбрано: %d МБ", "ИГРАТЬ MURGI", "Готов к запуску", "Подготовка...",
+          "Выделение памяти:", "Выбрано: %d МБ", "ИГРАТЬ CREATORSS", "Готов к запуску", "Подготовка...",
            "Установка Vanilla %s...", "Установка Fabric для %s...", "Fabric установлена: %s",
                "Ошибка установки: %s", "Установка пакета Ultra FPS...",
                   "Моды не установились (см. терминал), запускаю без них", "Запуск %s...",
@@ -669,7 +735,7 @@ static const L10n& l10n_ru() {
           "Не найден TTF-шрифт — русский интерфейс покажет вопросики (остаюсь на английском)",
          "Убраны недопустимые символы (только A-Z, a-z, 0-9, _)",
          "Не удалось загрузить список версий. Проверьте подключение к интернету.",
-         "Список версий пуст. Нажмите Reload, чтобы повторить.\nЕсли проблема повторяется — смотрите murgi.log.\nНа Windows убедитесь, что cacert.pem лежит рядом с .exe.",
+         "Список версий пуст. Нажмите Reload, чтобы повторить.\nЕсли проблема повторяется — смотрите creatorss.log.\nНа Windows убедитесь, что cacert.pem лежит рядом с .exe.",
          "Обновить", "Загрузка версий...", "(%.2f МБ/с)", "— осталось %d:%02d", "проверка...",
          "Настройки", "Закрыть",
          "Аккаунт:", "Офлайн (локальный)", "Microsoft",
@@ -715,6 +781,14 @@ static const L10nB& l10n_b_en() {
         "UI Sounds", "Volume",
         "Exit when the game starts (0 MB while playing)",
         "Off = minimize the launcher and restore it when the game closes.",
+        "Customize",
+        "Background", "Live Wallpaper", "Wallpaper", "Import .mp4 Wallpaper",
+        "No .mp4 files in backgrounds/ — procedural meadow active",
+        "Procedural Meadow (built-in)", "Background Dimming", "Card Opacity",
+        "UI Accent Color & Theme",
+        "CreatorSS Emerald", "Crimson Red", "Cyan Shader", "Midnight Purple", "Classic Stone",
+        "Typography & Accessibility", "Font", "Modern Geometric", "Minecraft Pixel-Style",
+        "UI Scale", "High-Contrast Borders", "Reduce Motion",
     };
     return B;
 }
@@ -739,6 +813,14 @@ static const L10nB& l10n_b_ru() {
         "Звуки интерфейса", "Громкость",
         "Выходить при старте игры (0 МБ во время игры)",
         "Выкл = свернуть лаунчер и вернуть, когда игра закроется.",
+        "Оформление",
+        "Фон", "Живые обои", "Обои", "Импорт .mp4 обоев",
+        "Нет .mp4 в backgrounds/ — активна процедурная поляна",
+        "Процедурная поляна (встроенная)", "Затемнение фона", "Прозрачность карточек",
+        "Акцентный цвет интерфейса",
+        "Изумруд CreatorSS", "Алый красный", "Бирюзовый шейдер", "Полночный фиолетовый", "Классический камень",
+        "Типографика и доступность", "Шрифт", "Современный геометрический", "Пиксельный стиль Minecraft",
+        "Масштаб интерфейса", "Контрастные границы", "Меньше анимации",
     };
     return B;
 }
@@ -792,6 +874,7 @@ Launcher::Launcher() {
 }
  
 Launcher::~Launcher() {
+    wallpaper::shutdown();                  // GL + decode thread (context alive)
     MinecraftInstaller::request_cancel();
     msa_cancel_ = true;
     if (msa_thread_.joinable()) msa_thread_.join();
@@ -819,7 +902,7 @@ void Launcher::init() {
 #endif
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
-    window_ = glfwCreateWindow(900, 600, "Murgi Launcher", nullptr, nullptr);
+    window_ = glfwCreateWindow(900, 600, "CreatorSS", nullptr, nullptr);
     if (!window_) throw std::runtime_error("GLFW window creation failed");
     // Нижняя граница — чтобы элементы не наезжали друг на друга; сверху
     // ограничений нет, высота подстраивается под содержимое по мере
@@ -837,6 +920,29 @@ void Launcher::init() {
     float scale_x = 1.0f, scale_y = 1.0f;
     glfwGetWindowContentScale(window_, &scale_x, &scale_y);
     setup_imgui(std::max(scale_x, scale_y));
+
+    // ── Live .mp4 wallpaper engine (GL context is current) ────────────────
+    // Auto-load backgrounds/default.mp4 when present; a file that vanished
+    // from disk falls back to the built-in procedural shader-meadow.
+    {
+        std::error_code wcec;
+        if (wallpaper_file_.empty()) {
+            const auto files = wallpaper::list();
+            if (std::find(files.begin(), files.end(), std::string("default.mp4")) !=
+                files.end())
+                wallpaper_file_ = "default.mp4";
+        } else if (!std::filesystem::exists(
+                       wallpaper::backgrounds_dir() / wallpaper_file_, wcec)) {
+            wallpaper_file_.clear();
+        }
+        wallpaper::init();
+        wallpaper::set_dim(wall_dim_);
+        wallpaper::set_enabled(wallpaper_on_);
+        wallpaper::set_source(wallpaper_file_);
+    }
+
+    // ── Automatic self-updater: async VERSION check (never blocks startup) ─
+    updater::start_check();
     glfwSetWindowContentScaleCallback(window_, [](GLFWwindow*, float sx, float sy) {
         if (g_active_launcher) g_active_launcher->handle_content_scale(sx, sy);
     });
@@ -893,6 +999,18 @@ void Launcher::init() {
     }
 }
  
+// Decode an embedded brand font and hand it to the atlas (the atlas owns
+// the IM_ALLOC'd buffer). Returns nullptr only if the blob is truncated.
+static ImFont* add_embedded_font(ImFontAtlas* atlas, int style, float px) {
+    const char* b64 = (style == 1) ? embedded_fonts::pixelify_b64()
+                                   : embedded_fonts::poppins_b64();
+    size_t n = 0;
+    unsigned char* data = embedded_fonts::b64_decode(b64, &n);
+    if (!data || n < 64) return nullptr;
+    return atlas->AddFontFromMemoryTTF(data, (int)n, px, nullptr,
+                                       atlas->GetGlyphRangesCyrillic());
+}
+
 void Launcher::setup_imgui(float dpi_scale) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -902,7 +1020,7 @@ void Launcher::setup_imgui(float dpi_scale) {
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
 
-    // [Murgi] theme: generous padding, rounded cards (8f windows / 6f
+    // [CreatorSS] theme: generous padding, rounded cards (8f windows / 6f
     // inputs), crisp hairline borders — deep charcoal + slate + crimson.
     using namespace ui_polish;
     style.WindowPadding     = ImVec2(14, 14);
@@ -978,7 +1096,16 @@ void Launcher::setup_imgui(float dpi_scale) {
 #endif
     };
     const float font_px = std::round(18.0f * dpi_scale);
+    font = add_embedded_font(io.Fonts, font_style_, font_px);
+    if (font) {
+        font_path_ = (font_style_ == 1) ? "embedded:pixel" : "embedded:modern";
+        font_scale_ = dpi_scale;
+        LOG_INFO("UI font: embedded "
+                 << (font_style_ == 1 ? "PixelifySans" : "Poppins-Regular")
+                 << " (" << font_px << " px)");
+    }
     for (const char* path : kFontCandidates) {
+        if (font) break;   // embedded won — keep the system file as fallback only
         if (FILE* f = fopen(path, "rb")) {
             fclose(f);
             font = io.Fonts->AddFontFromFileTTF(path, font_px, nullptr,
@@ -1010,8 +1137,14 @@ void Launcher::rebuild_font(float dpi_scale) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
     const float font_px = std::round(18.0f * dpi_scale);
-    ImFont* f = io.Fonts->AddFontFromFileTTF(font_path_.c_str(), font_px, nullptr,
-                                             io.Fonts->GetGlyphRangesCyrillic());
+    ImFont* f = nullptr;
+    if (font_path_ == "embedded:modern")
+        f = add_embedded_font(io.Fonts, 0, font_px);
+    else if (font_path_ == "embedded:pixel")
+        f = add_embedded_font(io.Fonts, 1, font_px);
+    else
+        f = io.Fonts->AddFontFromFileTTF(font_path_.c_str(), font_px, nullptr,
+                                         io.Fonts->GetGlyphRangesCyrillic());
     if (f) {
         font_scale_ = dpi_scale;
         LOG_INFO("UI font rebuilt at " << font_px << " px (content scale "
@@ -1034,14 +1167,30 @@ void Launcher::handle_content_scale(float sx, float sy) {
 static std::atomic<bool> g_game_exited{false};
 
 void Launcher::render() {
-    // [Murgi] Idle-CPU gate: while nothing is animating or downloading,
+    // [CreatorSS] Live-wallpaper pause rule (runs before any early return so
+    // a hidden window also keeps the decoder asleep): decode + animate only
+    // while the window is visible, focused, un-minimized and not on its way
+    // out for a game launch — zero CPU overhead inside Minecraft.
+    const bool win_visible   = glfwGetWindowAttrib(window_, GLFW_VISIBLE) != 0;
+    const bool win_focused   = glfwGetWindowAttrib(window_, GLFW_FOCUSED) != 0;
+    const bool win_iconified = glfwGetWindowAttrib(window_, GLFW_ICONIFIED) != 0;
+    const bool win_pending_hide =
+        hide_window_requested_.load(std::memory_order_relaxed) ||
+        iconify_window_requested_.load(std::memory_order_relaxed);
+    const bool wall_focus = wallpaper_on_ && win_visible && win_focused &&
+                            !win_iconified && !win_pending_hide;
+    wallpaper::set_playing(wall_focus);
+
+    // [CreatorSS] Idle-CPU gate: while nothing is animating or downloading,
     // block on GLFW events instead of polling at full frame rate — idle
-    // CPU stays near 0% and input still wakes the loop instantly.
+    // CPU stays near 0% and input still wakes the loop instantly. An
+    // animating wallpaper (video playing / meadow in focus) counts as busy.
     const bool busy = is_working.load(std::memory_order_relaxed) ||
                       ui_anim_active_ ||
                       reload_requested_.load(std::memory_order_relaxed) ||
                       reload_ready_.load(std::memory_order_relaxed) ||
-                      msa_state_.load(std::memory_order_relaxed) == 1;
+                      msa_state_.load(std::memory_order_relaxed) == 1 ||
+                      (wall_focus && wallpaper::animating());
     if (busy) glfwPollEvents();
     else glfwWaitEventsTimeout(0.1);
 
@@ -1093,6 +1242,10 @@ void Launcher::render() {
         reload_requested_ = false;
     }
 
+    if (font_rebuild_requested_) {          // font Combo → apply between frames
+        font_rebuild_requested_ = false;
+        rebuild_font(font_scale_ > 0.0f ? font_scale_ : 1.0f);
+    }
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
@@ -1110,6 +1263,11 @@ void Launcher::render() {
         1.f
     );
     glClear(GL_COLOR_BUFFER_BIT);
+
+    // Live .mp4 / procedural meadow — fullscreen background behind the UI.
+    if (wallpaper_on_)
+        wallpaper::render(display_w, display_h, ImGui::GetTime());
+
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     glfwSwapBuffers(window_);
 }
@@ -1183,6 +1341,26 @@ bool Launcher::load_settings() {
         ui_volume_ = static_cast<float>(j.value("ui_volume", 0.7));
         exit_on_launch_ = j.value("exit_on_launch", true);
         config_.exit_on_launch = exit_on_launch_;
+        wallpaper_on_   = j.value("wallpaper_on", true);
+        wallpaper_file_ = j.value("wallpaper_file", std::string());
+        wall_dim_       = j.value("wall_dim", 0.35f);
+        if (wall_dim_ < 0.0f) wall_dim_ = 0.0f;
+        if (wall_dim_ > 0.9f) wall_dim_ = 0.9f;
+        bg_files_dirty_ = true;
+        {
+            const std::string hex = j.value("accent", std::string("#E11D48"));
+            unsigned r = 0xE1, g = 0x11, b = 0x48;
+            if (std::sscanf(hex.c_str(), "#%02x%02x%02x", &r, &g, &b) == 3) {
+                accent_f_[0] = r / 255.0f;
+                accent_f_[1] = g / 255.0f;
+                accent_f_[2] = b / 255.0f;
+            }
+        }
+        ui_scale_      = std::clamp(j.value("ui_scale", 1.0f), 0.85f, 1.30f);
+        font_style_    = j.value("font_style", 0) ? 1 : 0;
+        high_contrast_ = j.value("high_contrast", false);
+        reduce_motion_ = j.value("reduce_motion", false);
+        card_opacity_  = std::clamp(j.value("card_opacity", 0.92f), 0.55f, 1.0f);
         if (j.contains("ms") && j["ms"].is_object()) {
             const json& m = j["ms"];
             std::lock_guard<std::mutex> lk(msa_mutex_);
@@ -1261,6 +1439,22 @@ void Launcher::save_settings() const {
         j["ui_sounds"]         = ui_sounds_on_;
         j["ui_volume"]         = ui_volume_;
         j["exit_on_launch"]    = exit_on_launch_;
+        j["wallpaper_on"]       = wallpaper_on_;
+        j["wallpaper_file"]     = wallpaper_file_;
+        j["wall_dim"]           = wall_dim_;
+        {
+            char hexbuf[8];
+            std::snprintf(hexbuf, sizeof(hexbuf), "#%02X%02X%02X",
+                          (int)(accent_f_[0] * 255.0f + 0.5f),
+                          (int)(accent_f_[1] * 255.0f + 0.5f),
+                          (int)(accent_f_[2] * 255.0f + 0.5f));
+            j["accent"] = hexbuf;
+        }
+        j["ui_scale"]      = ui_scale_;
+        j["font_style"]    = font_style_;
+        j["high_contrast"] = high_contrast_;
+        j["reduce_motion"] = reduce_motion_;
+        j["card_opacity"]  = card_opacity_;
         {
             std::lock_guard<std::mutex> lk(msa_mutex_);
             if (ms_signed_in_ && !ms_session_.refresh_token.empty()) {
@@ -1313,14 +1507,91 @@ void Launcher::draw_ui() {
     g_ui_anim = false;   // pages re-raise every frame they animate
     g_ss.reg = false;
 
+    // ── Customize state → live theme (smooth, per-frame) ──────────────────
+    set_accent(ImVec4(accent_f_[0], accent_f_[1], accent_f_[2], 1.0f));
+    update_theme(ImGui::GetIO().DeltaTime, reduce_motion_);
+    g_high_contrast = high_contrast_;
+    g_reduce_motion = reduce_motion_;
+    g_card_opacity = card_opacity_;
+    wallpaper::set_reduce_motion(reduce_motion_);
+    apply_accent_style(ImGui::GetStyle());
+    ImGui::GetStyle().FontScaleMain = ui_scale_;   // 85% .. 130%
+
     // The main window fills the GLFW client area; every page below lays
     // itself out from the space actually available each frame.
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize, ImGuiCond_Always);
+    // Wallpaper on → the root window is a barely-tinted pane so the video /
+    // meadow shows through between the frosted cards.
+    ImGui::PushStyleColor(ImGuiCol_WindowBg,
+        wallpaper_on_ ? ImVec4(kBg.x, kBg.y, kBg.z, 0.10f) : kBg);
     ImGui::Begin("##launcher_main", nullptr,
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor();
+
+    // ── Self-update banner: "Update Available! Click to Auto-Update" ──────
+    {
+        const updater::State ust = updater::state();
+        if (ust == updater::State::UpdateAvailable ||
+            ust == updater::State::Downloading ||
+            ust == updater::State::Ready ||
+            ust == updater::State::Failed) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            const float h = 44.0f;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 q(p.x + w, p.y + h);
+            // Accent strip with a darker lip — reads as a live status bar.
+            dl->AddRectFilled(p, q, ImGui::GetColorU32(
+                ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.92f)), 6.0f);
+            dl->AddRectFilled(ImVec2(p.x, q.y - 4.0f), q,
+                              ImGui::GetColorU32(kAccentDk), 6.0f);
+            std::string txt;
+            if (ust == updater::State::Downloading) {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "Downloading update... %.0f%%",
+                              updater::progress() * 100.0);
+                txt = buf;
+            } else if (ust == updater::State::Ready) {
+                txt = "Update staged — restarting...";
+            } else if (ust == updater::State::Failed) {
+                txt = "Update failed — click to retry";
+            } else {
+                txt = "Update Available! Click to Auto-Update  (v" +
+                      updater::latest_version() + ")";
+            }
+            dl->AddText(ImVec2(p.x + 14.0f, p.y + (h - 15.0f) * 0.5f),
+                        IM_COL32(255, 255, 255, 255), txt.c_str());
+            if (ust == updater::State::Downloading) {
+                dl->AddRectFilled(
+                    ImVec2(p.x + w - 120.0f, p.y + h * 0.5f - 4.0f),
+                    ImVec2(p.x + w - 14.0f, p.y + h * 0.5f + 4.0f),
+                    IM_COL32(255, 255, 255, 90), 4.0f);
+                dl->AddRectFilled(
+                    ImVec2(p.x + w - 120.0f, p.y + h * 0.5f - 4.0f),
+                    ImVec2(p.x + w - 120.0f +
+                               106.0f * (float)updater::progress(),
+                           p.y + h * 0.5f + 4.0f),
+                    IM_COL32(255, 255, 255, 235), 4.0f);
+            }
+            ImGui::Dummy(ImVec2(w, h + 8.0f));
+            const bool hot = ImGui::IsMouseHoveringRect(p, q);
+            static bool hot_prev = false;   // one tick per hover entry
+            const bool clickable = ust != updater::State::Downloading &&
+                                  ust != updater::State::Ready;
+            if (clickable && hot && !hot_prev) ui_sounds::play_hover();
+            hot_prev = hot;
+            if (clickable && hot &&
+                ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                ui_sounds::play_click();
+                updater::start_update();
+            }
+            if (ust == updater::State::Ready)
+                should_close_ = true;      // bat relaunches the new exe
+        }
+    }
 
     // ── Left sidebar ─────────────────────────────────────────────────────
     const float side_w = 168.0f;
@@ -1328,7 +1599,7 @@ void Launcher::draw_ui() {
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
         ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
-        ImGui::TextUnformatted("Murgi");
+        ImGui::TextUnformatted("CreatorSS");
         ImGui::PopStyleColor();
         ImGui::TextDisabled("LAUNCHER");
         ImGui::Dummy(ImVec2(0, 8));
@@ -1336,21 +1607,21 @@ void Launcher::draw_ui() {
         ImGui::Dummy(ImVec2(0, 8));
 
         // Seven dedicated tabs — active ones wear the crimson Ore bevel.
-        const char* labels[7] = {
+        const char* labels[8] = {
             L.tab_play.c_str(),    B.tab_instances.c_str(), L.tab_versions.c_str(),
             L.tab_fps.c_str(),     B.tab_wardrobe.c_str(),  L.tab_console.c_str(),
-            L.settings.c_str()};
-        for (int i = 0; i < 7; ++i) {
+            B.tab_customize.c_str(), L.settings.c_str()};
+        for (int i = 0; i < 8; ++i) {
             const bool sel = (page_ == static_cast<UiPage>(i));
             const McPalette pal = sel ? mc_active() : mc_secondary();
             if (MinecraftButton(labels[i], ImVec2(-FLT_MIN, 34), pal, /*hover_tick=*/true))
                 page_ = static_cast<UiPage>(i);
-            if (i < 6) ImGui::Dummy(ImVec2(0, 4));
+            if (i < 7) ImGui::Dummy(ImVec2(0, 4));
         }
 
         ImGui::Dummy(ImVec2(0, 10));
         ImGui::Separator();
-        ImGui::TextDisabled("v1.0.4");
+        ImGui::TextDisabled("v%s", APP_VERSION);
     }
     ImGui::EndChild();
 
@@ -1374,6 +1645,7 @@ void Launcher::draw_ui() {
         case UiPage::Fps:       draw_fps_page(L, B);       break;
         case UiPage::Wardrobe:  draw_wardrobe_page(L, B);  break;
         case UiPage::Console:   draw_console_page(L, B);   break;
+        case UiPage::Customize: draw_customize_page(L, B); break;
         case UiPage::Settings:  draw_settings_page(L, B);  break;
     }
     ImGui::EndChild();
@@ -1417,7 +1689,7 @@ void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
     page_title(L.tab_play.c_str());
 
     card_begin("##hero");
-    draw_banner("Murgi Launcher");
+    draw_banner("CreatorSS");
     ImGui::Dummy(ImVec2(0, 10));
 
     // ── Two-column hero: Account & Nickname | Version quick selector ─────
@@ -1644,7 +1916,7 @@ void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
 
             if (!permanent_delete) {
                 ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f),
-                                   "Instance will be moved to ~/.murgi/trash/");
+                                   "Instance will be moved to ~/.creatorss/trash/");
             } else {
                 ImGui::TextColored(kError, "WARNING: All mods and saves will be permanently deleted!");
             }
@@ -2866,8 +3138,12 @@ void Launcher::draw_settings_page(const L10n& L, const L10nB& B) {
     ImGui::TextUnformatted(B.ui_volume.c_str());
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260.0f);
-    if (ImGui::SliderFloat("##ui_vol", &ui_volume_, 0.0f, 1.0f, "%.0f%%")) {
-        ui_sounds::set_volume(ui_volume_);
+    {
+        float vol_pct = ui_volume_ * 100.0f;
+        if (ImGui::SliderFloat("##ui_vol", &vol_pct, 0.0f, 100.0f, "%.0f%%")) {
+            ui_volume_ = vol_pct / 100.0f;
+            ui_sounds::set_volume(ui_volume_);
+        }
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
 
@@ -2879,6 +3155,180 @@ void Launcher::draw_settings_page(const L10n& L, const L10nB& B) {
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", B.exit_on_launch_hint.c_str());
 
+    card_end();
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// CUSTOMIZE & ACCESSIBILITY — live wallpaper, accent theme, fonts, a11y
+// ═══════════════════════════════════════════════════════════════════════
+void Launcher::draw_customize_page(const L10n& /*L*/, const L10nB& B) {
+    using namespace ui_polish;
+    panel_indent();
+    page_title(B.tab_customize.c_str());
+
+    // ── Background: live .mp4 wallpaper + frosted tint ───────────────────
+    card_begin("##bg_card");
+    ImGui::TextColored(kText, "%s", B.bg_title.c_str());
+    ImGui::Separator();
+
+    if (ImGui::Checkbox(B.bg_live.c_str(), &wallpaper_on_)) {
+        wallpaper::set_enabled(wallpaper_on_);
+        save_settings();
+    }
+
+    // Wallpaper picker: built-in meadow + every .mp4 in backgrounds/.
+    bg_files_dirty_ = true;   // live rescan while this tab is open
+    if (bg_files_dirty_) {
+        bg_files_ = wallpaper::list();
+        bg_files_dirty_ = false;
+    }
+    std::vector<std::string> items;
+    items.reserve(bg_files_.size() + 1);
+    items.push_back(std::string());          // index 0 → procedural meadow
+    items.insert(items.end(), bg_files_.begin(), bg_files_.end());
+    std::vector<const char*> item_ptrs;
+    item_ptrs.reserve(items.size());
+    item_ptrs.push_back(B.bg_proc.c_str());  // label for the empty entry
+    for (size_t i = 1; i < items.size(); ++i) item_ptrs.push_back(items[i].c_str());
+    int cur = 0;
+    for (int i = 0; i < (int)bg_files_.size(); ++i)
+        if (wallpaper_file_ == bg_files_[i]) cur = i + 1;
+    ImGui::TextUnformatted(B.bg_pick.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##wallpaper", &cur, item_ptrs.data(), (int)item_ptrs.size())) {
+        wallpaper_file_ = (cur == 0) ? std::string() : bg_files_[cur - 1];
+        wallpaper::set_source(wallpaper_file_);
+        save_settings();
+    }
+    if (bg_files_.empty())
+        ImGui::TextDisabled("%s", B.bg_none.c_str());
+
+    // Import .mp4 → copied into backgrounds/ (Windows file dialog).
+#ifndef _WIN32
+    ImGui::BeginDisabled();
+#endif
+    if (MinecraftButton(B.bg_import.c_str(), ImVec2(row_item_width(2), 0),
+                        mc_secondary(), /*hover_tick=*/true)) {
+#ifdef _WIN32
+        const auto picked = wallpaper::pick_mp4_dialog();
+        if (!picked.empty()) {
+            const std::string name = wallpaper::import_mp4(picked);
+            if (!name.empty()) {
+                wallpaper_file_ = name;
+                wallpaper::set_source(name);
+                bg_files_dirty_ = true;
+                save_settings();
+            }
+        }
+#endif
+    }
+#ifndef _WIN32
+    ImGui::EndDisabled();
+#endif
+
+    // Background Dimming 0–90% (dark frosted tint + blur amount).
+    float dim_pct = wall_dim_ * 100.0f;
+    ImGui::TextUnformatted(B.bg_dim.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##wall_dim", &dim_pct, 0.0f, 90.0f, "%.0f%%")) {
+        wall_dim_ = dim_pct / 100.0f;
+        wallpaper::set_dim(wall_dim_);
+        save_settings();
+    }
+
+    // Card Opacity 55–100% (applied to every card's ChildBg next frame).
+    float op_pct = card_opacity_ * 100.0f;
+    ImGui::TextUnformatted(B.bg_card.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##card_opacity", &op_pct, 55.0f, 100.0f, "%.0f%%")) {
+        card_opacity_ = op_pct / 100.0f;
+        save_settings();
+    }
+    card_end();
+
+    // ── UI accent colour + brand presets (smoothly lerped) ───────────────
+    card_begin("##accent_card");
+    ImGui::TextColored(kText, "%s", B.accent_title.c_str());
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(row_item_width(2));
+    if (ImGui::ColorEdit3("##accent_rgb", accent_f_)) save_settings();
+    {
+        struct Preset { const char* name; float r, g, b; };
+        const Preset presets[] = {
+            {B.preset_emerald.c_str(), 0.0627f, 0.7255f, 0.5059f},  // #10B981
+            {B.preset_crimson.c_str(), 0.8824f, 0.1137f, 0.2824f},  // #E11D48
+            {B.preset_cyan.c_str(),    0.1333f, 0.8275f, 0.9333f},  // #22D3EE
+            {B.preset_purple.c_str(),  0.5451f, 0.3608f, 0.9647f},  // #8B5CF6
+            {B.preset_stone.c_str(),   0.6588f, 0.6353f, 0.6196f},  // #A8A29E
+        };
+        const float half = row_item_width(2);
+        for (int i = 0; i < 5; ++i) {
+            if (i % 2 == 1) ImGui::SameLine();
+            if (MinecraftButton(presets[i].name, ImVec2(half, 0), mc_secondary(),
+                                /*hover_tick=*/true)) {
+                accent_f_[0] = presets[i].r;
+                accent_f_[1] = presets[i].g;
+                accent_f_[2] = presets[i].b;
+                save_settings();
+            }
+        }
+    }
+    card_end();
+
+    // ── Typography & accessibility ───────────────────────────────────────
+    card_begin("##a11y_card");
+    ImGui::TextColored(kText, "%s", B.typo_title.c_str());
+    ImGui::Separator();
+
+    // Font family: Modern Geometric (Poppins) ↔ Minecraft Pixel-Style
+    // (PixelifySans) — both embedded, atlas swap lands between frames.
+    ImGui::TextUnformatted(B.font_label.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    {
+        const char* font_items[] = {B.font_modern.c_str(), B.font_pixel.c_str()};
+        int fs = font_style_;
+        if (ImGui::Combo("##font_style", &fs, font_items, 2)) {
+            font_style_ = fs;
+            font_path_ = (fs == 1) ? "embedded:pixel" : "embedded:modern";
+            font_rebuild_requested_ = true;   // applied before the next frame
+            save_settings();
+        }
+    }
+
+    // UI Scale 85–130% (style.FontScaleMain — no atlas rebuild needed).
+    float scale_pct = ui_scale_ * 100.0f;
+    ImGui::TextUnformatted(B.ui_scale.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##ui_scale", &scale_pct, 85.0f, 130.0f, "%.0f%%")) {
+        ui_scale_ = scale_pct / 100.0f;
+        save_settings();
+    }
+
+    if (ImGui::Checkbox(B.high_contrast.c_str(), &high_contrast_))
+        save_settings();
+    if (ImGui::Checkbox(B.reduce_motion.c_str(), &reduce_motion_))
+        save_settings();
+
+    // UI click sounds + volume (same state as the Settings page).
+    ImGui::Checkbox(B.ui_sounds.c_str(), &ui_sounds_on_);
+    if (ImGui::IsItemEdited()) {
+        ui_sounds::set_enabled(ui_sounds_on_);
+        save_settings();
+    }
+    float vol_pct = ui_volume_ * 100.0f;
+    ImGui::TextUnformatted(B.ui_volume.c_str());
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::SliderFloat("##ui_vol_c", &vol_pct, 0.0f, 100.0f, "%.0f%%")) {
+        ui_volume_ = vol_pct / 100.0f;
+        ui_sounds::set_volume(ui_volume_);
+        save_settings();
+    }
     card_end();
 }
 
@@ -3068,7 +3518,7 @@ void Launcher::play_worker(Launcher::Config cfg, bool install_mods, const L10n& 
 
     if (launched) {
         if (full_exit) {
-            LOG_INFO("Minecraft is running — exiting Murgi Launcher to free all RAM");
+            LOG_INFO("Minecraft is running — exiting CreatorSS to free all RAM");
             should_close_ = true;
         } else {
             LOG_INFO("Minecraft is running — launcher minimized until the game closes");

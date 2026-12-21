@@ -62,16 +62,16 @@ jobs:
           # glfw3.dll и libcurl-4.dll (с транзитивными зависимостями) линкуются
           # динамически — без них exe не стартует на чистой системе, поэтому
           # кладём все /ucrt64 DLL рядом с бинарём.
-          mkdir -p release/Murgi-Windows-x64
-          cp build/Murgi.exe release/Murgi-Windows-x64/Murgi.exe
-          cd release/Murgi-Windows-x64
+          mkdir -p release/CreatorSS-Windows-x64
+          cp build/CreatorSS.exe release/CreatorSS-Windows-x64/CreatorSS.exe
+          cd release/CreatorSS-Windows-x64
           # Транзитивное замыкание зависимостей: ldd на exe покрывает не всё
           # (libcurl тянет openssl/zlib/zstd/brotli/nghttp2...), поэтому
           # догоняем зависимости скопированных DLL итерациями.
           changed=1
           while [ "$changed" = "1" ]; do
             changed=0
-            for bin in Murgi.exe *.dll; do
+            for bin in CreatorSS.exe *.dll; do
               [ -f "$bin" ] || continue
               for dep in $(ldd "$bin" 2>/dev/null | grep '/ucrt64/bin/' | awk '{print $3}'); do
                 if [ ! -f "$(basename "$dep")" ]; then
@@ -90,7 +90,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Murgi-Windows-x64
+          name: CreatorSS-Windows-x64
           path: release/
 
   # ================= LINUX APPIMAGE =================
@@ -129,11 +129,11 @@ jobs:
           # Fallback: если cmake --install по какой-то причине не положил
           # бинарник в AppDir/usr/bin — копируем вручную.
           mkdir -p AppDir/usr/bin
-          if [ ! -f AppDir/usr/bin/Murgi ]; then
-            echo "Murgi not installed by cmake --install, copying manually..."
-            cp build/Murgi AppDir/usr/bin/Murgi
+          if [ ! -f AppDir/usr/bin/CreatorSS ]; then
+            echo "CreatorSS not installed by cmake --install, copying manually..."
+            cp build/CreatorSS AppDir/usr/bin/CreatorSS
           fi
-          chmod +x AppDir/usr/bin/Murgi
+          chmod +x AppDir/usr/bin/CreatorSS
           echo "=== AppDir/usr/bin/ ==="
           ls -la AppDir/usr/bin/
 
@@ -141,14 +141,14 @@ jobs:
         run: |
           mkdir -p AppDir/usr/share/applications
           mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
-          cp clauncher.desktop AppDir/usr/share/applications/clauncher.desktop
-          if [ -f clauncher.png ]; then
-            cp clauncher.png AppDir/usr/share/icons/hicolor/256x256/apps/clauncher.png
+          cp creatorss.desktop AppDir/usr/share/applications/creatorss.desktop
+          if [ -f creatorss.png ]; then
+            cp creatorss.png AppDir/usr/share/icons/hicolor/256x256/apps/creatorss.png
           fi
           echo "=== .desktop file ==="
-          cat AppDir/usr/share/applications/clauncher.desktop
+          cat AppDir/usr/share/applications/creatorss.desktop
           echo "=== Exec line ==="
-          grep '^Exec=' AppDir/usr/share/applications/clauncher.desktop
+          grep '^Exec=' AppDir/usr/share/applications/creatorss.desktop
           echo "=== AppDir tree ==="
           find AppDir -type f -o -type l | sort
 
@@ -173,19 +173,19 @@ jobs:
           # Гарантируем права на запуск, если файл пришел из кэша
           chmod +x linuxdeploy-x86_64.AppImage
           
-          mkdir -p release/Murgi-Linux
-          export OUTPUT="release/Murgi-Linux/Murgi-x86_64.AppImage"
+          mkdir -p release/CreatorSS-Linux
+          export OUTPUT="release/CreatorSS-Linux/CreatorSS-x86_64.AppImage"
           # --executable явно указывает linuxdeploy главный бинарник.
           # Без него linuxdeploy парсит Exec= из .desktop и иногда не находит.
           ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
-            --executable AppDir/usr/bin/Murgi \
-            --desktop-file AppDir/usr/share/applications/clauncher.desktop \
-            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/clauncher.png \
+            --executable AppDir/usr/bin/CreatorSS \
+            --desktop-file AppDir/usr/share/applications/creatorss.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/creatorss.png \
             --output appimage
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Murgi-Linux
+          name: CreatorSS-Linux
           path: release/

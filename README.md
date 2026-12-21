@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="clauncher.png" alt="[Murgi]" width="128" />
+  <img src="creatorss.png" alt="[CreatorSS]" width="128" />
 </p>
 
-<h1 align="center">[Murgi]</h1>
+<h1 align="center">[CreatorSS]</h1>
 
 <p align="center">
-  A lightweight personal Minecraft launcher fork of CLauncher, tuned for low-spec
+  A lightweight personal Minecraft launcher based on the open-source CLauncher, tuned for low-spec
   laptops (dual-core CPU, integrated Intel HD graphics, 8 GB RAM).<br />
   Offline/local accounts by default, optional Microsoft login, zero RAM usage
   while the game runs, no ads, no telemetry, no store.
@@ -15,9 +15,9 @@
 
 ## What's different in this fork
 
-- **`[Murgi]` branding:** the window title, in-game launcher brand
-  (`-Dminecraft.launcher.brand=[Murgi]`), executable (`Murgi.exe`), log file
-  (`murgi.log`) and data directory (`%APPDATA%\Murgi` / `~/.murgi`) are all
+- **`[CreatorSS]` branding:** the window title, in-game launcher brand
+  (`-Dminecraft.launcher.brand=[CreatorSS]`), executable (`CreatorSS.exe`), log file
+  (`creatorss.log`) and data directory (`%APPDATA%\CreatorSS` / `~/.creatorss`) are all
   renamed. The landing site, Discord button and other upstream promo bloat are
   removed — there is no telemetry of any kind.
 - **Offline-first accounts:** local/offline account (nickname) is the default
@@ -71,12 +71,12 @@
 ## Downloads
 
 Every push builds Windows binaries automatically. Open the repository's
-**Actions → Build Windows (Murgi)** tab and download the latest artifact:
+**Actions → Build Windows (CreatorSS)** tab and download the latest artifact:
 
-- **`Murgi-Windows-x64-standalone`** — a single self-contained `Murgi.exe`
+- **`CreatorSS-Windows-x64-standalone`** — a single self-contained `CreatorSS.exe`
   (static build, no DLLs needed; falls back to the portable zip if the
   static link ever fails).
-- **`Murgi-Windows-x64`** — portable zip with `Murgi.exe`, the required
+- **`CreatorSS-Windows-x64`** — portable zip with `CreatorSS.exe`, the required
   runtime DLLs and `cacert.pem`.
 
 Unsigned binaries may trigger a SmartScreen warning on first launch
@@ -100,12 +100,12 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
 
 Build:
 ```bash
-# Portable build (Murgi.exe + DLLs):
+# Portable build (CreatorSS.exe + DLLs):
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 
 # Standalone single-file build (fully static):
-cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMURGI_STATIC_EXE=ON
+cmake -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DCREATORSS_STATIC_EXE=ON
 cmake --build build-static
 ```
 
@@ -140,10 +140,10 @@ sudo pacman -S --needed base-devel cmake git pkg-config unzip \
 Build and run:
 ```bash
 git clone https://github.com/nicepro9096-prog/MurgiLauncher.git
-cd MurgiLauncher
+cd CreatorSSLauncher
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
-./build/Murgi
+./build/CreatorSS
 ```
 
 ## How It Works Under the Hood
@@ -166,9 +166,9 @@ cmake --build build -j"$(nproc)"
 
 ## File Locations
 
-- **Windows:** `%APPDATA%\Murgi\` (instances, shared cache, runtimes,
-  settings) and `%APPDATA%\Murgi\logs\murgi.log`.
-- **Linux:** `~/.murgi/` and `~/.murgi/logs/murgi.log`.
+- **Windows:** `%APPDATA%\CreatorSS\` (instances, shared cache, runtimes,
+  settings) and `%APPDATA%\CreatorSS\logs\creatorss.log`.
+- **Linux:** `~/.creatorss/` and `~/.creatorss/logs/creatorss.log`.
 - **Game output:** `<data dir>\game.log` (written by the Java process).
 
 ## Known Limitations

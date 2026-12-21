@@ -71,10 +71,15 @@ struct L10nB {
     std::string jvm_flags, jvm_flags_hint;
     std::string ui_sounds, ui_volume;
     std::string exit_on_launch, exit_on_launch_hint;
+    // Customize & Accessibility page
+    std::string tab_customize;
+    std::string bg_title, bg_live, bg_pick, bg_import, bg_none, bg_proc, bg_dim, bg_card;
+    std::string accent_title, preset_emerald, preset_crimson, preset_cyan, preset_purple, preset_stone;
+    std::string typo_title, font_label, font_modern, font_pixel, ui_scale, high_contrast, reduce_motion;
 };
 
 // Left-sidebar pages of the launcher window.
-enum class UiPage { Play = 0, Instances, Versions, Fps, Wardrobe, Console, Settings };
+enum class UiPage { Play = 0, Instances, Versions, Fps, Wardrobe, Console, Customize, Settings };
 
 class Launcher {
 public:
@@ -173,6 +178,20 @@ private:
     bool ui_sounds_on_ = true;
     float ui_volume_ = 0.7f;
     bool exit_on_launch_ = true;
+    // ── Live .mp4 wallpaper (backgrounds/ next to CreatorSS.exe) ─────────
+    bool wallpaper_on_ = true;               // "Live Wallpaper: ON/OFF"
+    std::string wallpaper_file_;             // "" → procedural shader-meadow
+    float wall_dim_ = 0.35f;                 // Background Dimming 0 .. 0.9
+    std::vector<std::string> bg_files_;      // cached *.mp4 list for the picker
+    bool bg_files_dirty_ = true;
+    // ── Customize & Accessibility ────────────────────────────────────────
+    float accent_f_[3] = {0.8824f, 0.1137f, 0.2824f};  // live accent (#E11D48)
+    float ui_scale_ = 1.0f;                 // FontScaleMain 0.85 .. 1.30
+    int font_style_ = 0;                    // 0 Modern Geometric / 1 Pixel
+    bool font_rebuild_requested_ = false;   // atlas swap applied between frames
+    bool high_contrast_ = false;
+    bool reduce_motion_ = false;
+    float card_opacity_ = 0.92f;            // card ChildBg alpha 0.55 .. 1.0
     char java_path_buf_[512] = "";
     std::string jvm_flags_;                  // editable base JVM flags
     char jvm_flags_buf_[1024] = "";
@@ -235,6 +254,7 @@ private:
     void draw_wardrobe_page(const L10n& L, const L10nB& B);
     void draw_console_page(const L10n& L, const L10nB& B);
     void draw_settings_page(const L10n& L, const L10nB& B);
+    void draw_customize_page(const L10n& L, const L10nB& B);
     void vb_rebuild();
     void console_read();
     void console_read_from(int src);

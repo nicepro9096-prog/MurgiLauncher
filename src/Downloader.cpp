@@ -187,7 +187,7 @@ namespace downloader {
             if (!file) { curl_easy_cleanup(curl); set_install_error("Failed to open " + path.string()); return false; }
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -221,7 +221,7 @@ namespace downloader {
         std::string data;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_string_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
@@ -298,7 +298,7 @@ namespace downloader {
             apply_tls(curl);
             curl_easy_setopt(curl, CURLOPT_URL, it.url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -370,7 +370,7 @@ namespace downloader {
             }
         }
 
-        // [Murgi] Parallel verification: cached files that only have a SHA1
+        // [CreatorSS] Parallel verification: cached files that only have a SHA1
         // (no size to cheaply compare) are hashed across a thread pool
         // instead of one-by-one on the main thread. Corrupt ones re-download.
         if (!to_verify.empty()) {
@@ -574,7 +574,7 @@ namespace downloader {
             if (!index_sha.empty() && !verify_sha1(index_file, index_sha)) { set_install_error("SHA1 mismatch: asset index " + asset_index_id); return false; }
         }
 
-        // [Murgi] Skip redundant asset checks: once a full pass verified this
+        // [CreatorSS] Skip redundant asset checks: once a full pass verified this
         // exact index, a marker file lets later launches skip re-reading the
         // index and re-stat'ing thousands of cached objects entirely.
         // The marker is only written after a fully successful pass and is
@@ -623,7 +623,7 @@ namespace downloader {
     }
 }
 
-// [Murgi] Ultra FPS options.txt profile for integrated GPUs (Intel HD 520,
+// [CreatorSS] Ultra FPS options.txt profile for integrated GPUs (Intel HD 520,
 // Radeon iGPU, ...). Applied on every launch while the profile is enabled,
 // so in-game tweaks to these keys are re-enforced. Unknown keys are ignored
 // by Minecraft, so both the modern and the pre-1.13 particle key are written.
@@ -702,7 +702,7 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         fs::path manifest_path = mods_dir / ".launcher-mods.json";
         json manifest = json::object();
         if (fs::exists(manifest_path)) { try { std::ifstream mf(manifest_path); mf >> manifest; } catch (...) { manifest = json::object(); } }
-        // [Murgi] Ultra FPS profile: full Fabric performance pack fetched
+        // [CreatorSS] Ultra FPS profile: full Fabric performance pack fetched
         // from Modrinth (Fabric API is the library the pack depends on).
         // Every entry is version-matched per Minecraft version + Fabric
         // loader; a mod without a build for this version is skipped (and
@@ -763,7 +763,7 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         }
         if (!downloader::parallel_download(std::move(items), "Mods", 16, 45, 95)) return false;
         std::ofstream mf(manifest_path); mf << new_manifest.dump(2);
-        // [Murgi] Apply the video-settings profile alongside the mods.
+        // [CreatorSS] Apply the video-settings profile alongside the mods.
         apply_ultra_fps_options(game_dir, extreme_potato);
         LOG_INFO("Ultra FPS profile installed: Fabric API, Sodium, Lithium, "
                  "FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, "
