@@ -150,8 +150,9 @@ void main() {
 }
 )";
 
-// One program, two sources: u_mode 0 = .mp4 texture (9-tap blur + frosted
-// dim), u_mode 1 = procedural animated Minecraft shader-meadow.
+// One program, three sources: u_mode 0 = .mp4 texture (9-tap blur +
+// frosted dim), u_mode 1 = procedural animated Minecraft shader-meadow,
+// u_mode 2 = flat dark-glass placeholder (mp4 selected, no frame yet).
 const char* kFragSrc = R"(#version 330
 in vec2 v_uv;
 out vec4 frag;
@@ -210,11 +211,19 @@ vec3 meadow() {
 }
 
 void main() {
-    vec4 base = (u_mode == 0) ? video_color() : vec4(meadow(), 1.0);
+    vec3 col;
+    if (u_mode == 2) {
+        // mp4 selected but no frame yet — flat dark glass, never grass.
+        col = vec3(0.047, 0.055, 0.075);
+    } else if (u_mode == 0) {
+        col = video_color().rgb;
+    } else {
+        col = meadow();
+    }
     vec2 p = v_uv * 2.0 - 1.0;
-    base.rgb *= 1.0 - dot(p, p) * 0.20;          // vignette keeps text readable
-    base.rgb = mix(base.rgb, vec3(0.020, 0.020, 0.030), u_dim);  // frosted tint
-    frag = vec4(base.rgb, 1.0);
+    col *= 1.0 - dot(p, p) * 0.20;                // vignette keeps text readable
+    col = mix(col, vec3(0.020, 0.020, 0.030), u_dim);  // frosted tint
+    frag = vec4(col, 1.0);
 }
 )";
 
@@ -255,6 +264,7 @@ std::vector<unsigned char> g_pending, g_front;
 int g_fw = 0, g_fh = 0;
 bool g_dirty = false;                    // pending holds a new frame
 std::atomic<bool> g_video_ok{false};      // decoder healthy (render may use tex)
+std::atomic<bool> g_video_failed{false};  // mp4 present but undecodable → meadow
 
 std::filesystem::path exe_dir() {
 #ifdef _WIN32
@@ -382,6 +392,16 @@ struct Decoder {
         // MinGW/Windows SDK: SetCurrentMediaType(stream, reserved, type)
         hr = r->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
                                     nullptr, mt);
+        if (FAILED(hr)) {
+            // Some decoders reject the ALL_SAMPLES_INDEPENDENT hint for
+            // RGB32 output — retry with the plain subtype only.
+            mt->Release();
+            MFCreateMediaType(&mt);
+            mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+            mt->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+            hr = r->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                                        nullptr, mt);
+        }
         mt->Release();
         if (FAILED(hr)) {
             LOG_ERROR("wallpaper: SetCurrentMediaType(RGB32) failed (hr=" << std::hex << (unsigned)hr << ")");
@@ -420,8 +440,16 @@ struct Decoder {
 
         while (true) {
             std::unique_lock<std::mutex> lk(mtx);
-            g_decoding = false;          // parked until the next read burst
-            cv.wait(lk, [&] { return stop || reload || !pause; });
+            // Park only when there is truly nothing to do: stopped, a fresh
+            // file pending, paused, or no file open. The `(!pause && opened)`
+            // predicate wakes on resume-from-pause, blocks (instead of
+            // busy-spinning) when idle, and during active playback the wait
+            // is skipped entirely so g_decoding stays true and the render
+            // loop keeps polling for new frames.
+            if (!stop && !reload && (pause || !opened)) {
+                g_decoding = false;      // parked until the next read burst
+                cv.wait(lk, [&] { return stop || reload || (!pause && opened); });
+            }
             if (stop) break;
             if (reload) {
                 reload = false;
@@ -444,12 +472,18 @@ struct Decoder {
                         if (fw > 0 && fh > 0) {
                             opened = true;
                             g_video_ok.store(true);
+                            g_video_failed.store(false);
                             LOG_INFO("wallpaper: decoding " << cur_file << " ("
                                      << fw << "x" << fh << ")");
                         } else {
                             close_reader();
+                            g_video_failed.store(true);   // no usable video stream
                         }
+                    } else {
+                        g_video_failed.store(true);       // mp4 present but undecodable
                     }
+                } else {
+                    g_video_failed.store(false);          // meadow mode, nothing selected
                 }
                 start = clock::now();
                 last_hns = 0;
@@ -469,6 +503,7 @@ struct Decoder {
                 LOG_ERROR("wallpaper: ReadSample failed (hr=" << std::hex << (unsigned)hr << ")");
                 std::lock_guard<std::mutex> lk2(mtx);
                 close_reader();
+                g_video_failed.store(true);   // decoder died → meadow fallback
                 continue;
             }
             if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
@@ -507,7 +542,8 @@ struct Decoder {
                     DWORD max_len = 0, len = 0;
                     if (SUCCEEDED(buf->Lock(&data, &max_len, &len)) && data) {
                         const int w = fw, h = fh;
-                        const int abs_stride = stride >= 0 ? stride : -stride;
+                        int abs_stride = stride >= 0 ? stride : -stride;
+                        if (abs_stride <= 0) abs_stride = w * 4;   // driver reported 0
                         if (w > 0 && h > 0 && len >= (DWORD)(abs_stride * h)) {
                             std::vector<unsigned char> frame((size_t)w * h * 4);
                             // stride >= 0 → top-down; < 0 → bottom-up DIB rows
@@ -672,6 +708,9 @@ void set_source(const std::string& name) {
         g_dec.request(backgrounds_dir() / name);
     }
 #else
+    // No Media Foundation outside Windows: an mp4 selection falls back to
+    // the procedural meadow instead of the dark-glass placeholder.
+    g_video_failed.store(!name.empty());
     (void)name;
 #endif
 }
@@ -778,6 +817,10 @@ void render(int fb_w, int fb_h, double t) {
     }
 
     const bool use_video = video_selected && g_video_ok && w > 0 && h > 0;
+    // 0 = live video · 1 = meadow (no mp4 / undecodable) · 2 = mp4 selected
+    // but no frame yet (flat dark glass — grass is never drawn over a video).
+    int mode = 1;
+    if (video_selected) mode = use_video ? 0 : (g_video_failed ? 1 : 2);
     const float t_eff = g_reduce_motion ? 0.0f : (float)t;
 
     glDisable(GL_DEPTH_TEST);
@@ -785,11 +828,11 @@ void render(int fb_w, int fb_h, double t) {
     p_glUseProgram(g_prog);
     glBindTexture(GL_TEXTURE_2D, g_tex);
     p_glUniform1i(u_tex, 0);
-    p_glUniform1i(u_mode, use_video ? 0 : 1);
+    p_glUniform1i(u_mode, mode);
     p_glUniform1f(u_time, t_eff);
     p_glUniform1f(u_dim, g_dim);
     // blur scales with dimming: sharp at 0%, soft frosted glass at 90%
-    p_glUniform1f(u_blur, use_video ? (0.4f + g_dim * 5.0f) : 0.0f);
+    p_glUniform1f(u_blur, mode == 0 ? (0.4f + g_dim * 5.0f) : 0.0f);
     p_glUniform2f(u_texel, w > 0 ? 1.0f / (float)w : 0.0f,
                   h > 0 ? 1.0f / (float)h : 0.0f);
     p_glBindVertexArray(g_vao);

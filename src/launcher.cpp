@@ -316,7 +316,8 @@ static ImVec4 g_accent_target(0.8824f, 0.1137f, 0.2824f, 1.0f);
 inline void set_accent(const ImVec4& c) { g_accent_target = c; }
 
 // Accessibility / Customize globals (written once per frame from settings).
-float g_card_opacity = 0.92f;   // card ChildBg alpha
+float g_card_opacity = 0.76f;   // card ChildBg alpha (frosted glass)
+const ImVec4 kFrost(15.0f / 255.0f, 18.0f / 255.0f, 24.0f / 255.0f, 1.0f);
 bool  g_high_contrast = false;  // borders snap to white
 bool  g_reduce_motion = false;  // all easing becomes instant
 const ImVec4 kError     (0.9765f, 0.4196f, 0.4196f, 1.0f); // #F96B6B
@@ -512,8 +513,8 @@ bool MinecraftButton(const char* label, const ImVec2& size_arg, const McPalette&
 // Centered content column (max 860px) so controls never stretch edge-to-edge.
 void panel_indent() {
     const float avail = ImGui::GetContentRegionAvail().x;
-    if (avail > 860.0f)
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - 860.0f) * 0.5f);
+    if (avail > 1120.0f)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - 1120.0f) * 0.5f);
 }
 
 // Procedural Minecraft grass/deepslate banner header (no image files).
@@ -634,24 +635,30 @@ void ss_apply(ImGuiID id) {
 }
 
 // Rounded slate card: bordered, padded, auto-height — content never clips.
-// ChildBg alpha follows the Card Opacity slider; High-Contrast Borders
-// snaps the hairline to near-white. Pushes stay balanced across end().
-bool card_begin(const char* id, const ImVec2& pad = ImVec2(18, 14)) {
+// Frosted dark-glass cards: rgba(15,18,24,g_card_opacity) with a crisp
+// 1px hairline border, so the animated .mp4 wallpaper shines through while
+// every label stays 100% readable. ChildBg alpha follows the Card Opacity
+// slider; High-Contrast Borders snaps the hairline to near-white. `size` +
+// `auto_h` let callers pin a height (Play page columns / action bar).
+// Pushes stay balanced across card_end().
+bool card_begin(const char* id, const ImVec2& pad = ImVec2(18, 14),
+                const ImVec2& size = ImVec2(0, 0), bool auto_h = true) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
-        ImVec4(kCard.x, kCard.y, kCard.z, g_card_opacity));
+        ImVec4(kFrost.x, kFrost.y, kFrost.z, g_card_opacity));
     ImGui::PushStyleColor(ImGuiCol_Border,
         g_high_contrast ? ImVec4(1.0f, 1.0f, 1.0f, 0.90f)
-                        : ImGui::GetStyle().Colors[ImGuiCol_Border]);
-    return ImGui::BeginChild(id, ImVec2(0, 0),
-                             ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                        : ImVec4(kBorder.x, kBorder.y, kBorder.z, 0.55f));
+    const ImGuiChildFlags flags = ImGuiChildFlags_Borders |
+        (auto_h ? ImGuiChildFlags_AutoResizeY : ImGuiChildFlags_None);
+    return ImGui::BeginChild(id, size, flags);
 }
-void card_end() {
+void card_end(bool spacing = true) {
     ImGui::EndChild();
     ImGui::PopStyleColor();   // border
     ImGui::PopStyleColor();   // child bg
     ImGui::PopStyleVar();
-    ImGui::Dummy(ImVec2(0, 4));
+    if (spacing) ImGui::Dummy(ImVec2(0, 4));
 }
 
 void page_title(const char* title) {
@@ -764,7 +771,7 @@ static const L10n& l10n_ru() {
 static const L10nB& l10n_b_en() {
     static const L10nB B{
         "Instances", "Wardrobe",
-        "Account & Nickname", "Instance & Version",
+        "Account & Profile", "Version, Loader & RAM",
         "Select", "Duplicate", "Repair Files", "Open Folder",
         "Repairing %s...", "Repair complete: %s", "Duplicated: %s", "No instances yet.",
         "ACTIVE",
@@ -789,6 +796,7 @@ static const L10nB& l10n_b_en() {
         "CreatorSS Emerald", "Crimson Red", "Cyan Shader", "Midnight Purple", "Classic Stone",
         "Typography & Accessibility", "Font", "Modern Geometric", "Minecraft Pixel-Style",
         "UI Scale", "High-Contrast Borders", "Reduce Motion",
+        "Fullscreen (F11)", "Exit Fullscreen (F11)",
     };
     return B;
 }
@@ -796,7 +804,7 @@ static const L10nB& l10n_b_en() {
 static const L10nB& l10n_b_ru() {
     static const L10nB B{
         "Инстансы", "Гардероб",
-        "Аккаунт и никнейм", "Инстанс и версия",
+        "Аккаунт и профиль", "Версия, загрузчик и ОЗУ",
         "Выбрать", "Дублировать", "Починить файлы", "Открыть папку",
         "Починка %s...", "Починка завершена: %s", "Создано копий: %s", "Инстансов пока нет.",
         "АКТИВЕН",
@@ -821,6 +829,7 @@ static const L10nB& l10n_b_ru() {
         "Изумруд CreatorSS", "Алый красный", "Бирюзовый шейдер", "Полночный фиолетовый", "Классический камень",
         "Типографика и доступность", "Шрифт", "Современный геометрический", "Пиксельный стиль Minecraft",
         "Масштаб интерфейса", "Контрастные границы", "Меньше анимации",
+        "Полный экран (F11)", "Выйти из полного экрана (F11)",
     };
     return B;
 }
@@ -901,6 +910,9 @@ void Launcher::init() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+    // Standard Windows behaviour: open maximized; the titlebar keeps the
+    // usual minimize/maximize buttons and F11 toggles borderless fullscreen.
+    glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
 
     window_ = glfwCreateWindow(900, 600, "CreatorSS", nullptr, nullptr);
     if (!window_) throw std::runtime_error("GLFW window creation failed");
@@ -919,6 +931,9 @@ void Launcher::init() {
     g_active_launcher = this;
     float scale_x = 1.0f, scale_y = 1.0f;
     glfwGetWindowContentScale(window_, &scale_x, &scale_y);
+    // Settings must load BEFORE the font atlas build (font_style_) and
+    // before the wallpaper block below (saved mp4 / dim / on-off toggle).
+    load_settings();
     setup_imgui(std::max(scale_x, scale_y));
 
     // ── Live .mp4 wallpaper engine (GL context is current) ────────────────
@@ -946,7 +961,6 @@ void Launcher::init() {
     glfwSetWindowContentScaleCallback(window_, [](GLFWwindow*, float sx, float sy) {
         if (g_active_launcher) g_active_launcher->handle_content_scale(sx, sy);
     });
-    load_settings();
     ui_sounds::init();
     ui_sounds::set_enabled(ui_sounds_on_);
     ui_sounds::set_volume(ui_volume_);
@@ -1166,6 +1180,29 @@ void Launcher::handle_content_scale(float sx, float sy) {
 // Launcher members so it can safely outlive a manual window close).
 static std::atomic<bool> g_game_exited{false};
 
+// Windowed <-> borderless fullscreen via glfwSetWindowMonitor — the Win32
+// backend swaps the window onto the monitor's video mode without a frame
+// resize, so the switch feels smooth. Windowed geometry is restored exactly.
+void Launcher::toggle_fullscreen() {
+    if (glfwGetWindowAttrib(window_, GLFW_ICONIFIED))
+        glfwRestoreWindow(window_);
+    if (fullscreen_) {
+        fullscreen_ = false;
+        glfwSetWindowMonitor(window_, nullptr, win_restore_x_, win_restore_y_,
+                             win_restore_w_, win_restore_h_, GLFW_DONT_CARE);
+    } else {
+        glfwGetWindowPos(window_, &win_restore_x_, &win_restore_y_);
+        glfwGetWindowSize(window_, &win_restore_w_, &win_restore_h_);
+        GLFWmonitor* mon = glfwGetWindowMonitor(window_);
+        if (!mon) mon = glfwGetPrimaryMonitor();
+        const GLFWvidmode* mode = glfwGetVideoMode(mon);
+        if (!mode) return;
+        fullscreen_ = true;
+        glfwSetWindowMonitor(window_, mon, 0, 0, mode->width, mode->height,
+                             mode->refreshRate);
+    }
+}
+
 void Launcher::render() {
     // [CreatorSS] Live-wallpaper pause rule (runs before any early return so
     // a hidden window also keeps the decoder asleep): decode + animate only
@@ -1193,6 +1230,17 @@ void Launcher::render() {
                       (wall_focus && wallpaper::animating());
     if (busy) glfwPollEvents();
     else glfwWaitEventsTimeout(0.1);
+
+    // F11 — edge-triggered borderless fullscreen (works while typing too,
+    // no ImGui accelerator involved).
+    {
+        const bool down = glfwGetKey(window_, GLFW_KEY_F11) == GLFW_PRESS;
+        if (down && !f11_down_) {
+            toggle_fullscreen();
+            ui_sounds::play_click();   // header/Settings buttons use the
+        }                             // global click handler instead
+        f11_down_ = down;
+    }
 
     if (hide_window_requested_.exchange(false)) {
         glfwHideWindow(window_);
@@ -1360,7 +1408,7 @@ bool Launcher::load_settings() {
         font_style_    = j.value("font_style", 0) ? 1 : 0;
         high_contrast_ = j.value("high_contrast", false);
         reduce_motion_ = j.value("reduce_motion", false);
-        card_opacity_  = std::clamp(j.value("card_opacity", 0.92f), 0.55f, 1.0f);
+        card_opacity_  = std::clamp(j.value("card_opacity", 0.76f), 0.55f, 1.0f);
         if (j.contains("ms") && j["ms"].is_object()) {
             const json& m = j["ms"];
             std::lock_guard<std::mutex> lk(msa_mutex_);
@@ -1499,6 +1547,40 @@ static ImVec4 console_line_color(const std::string& l) {
 }
 
 // ── Tab sidebar + content switch (7 pages, Minecraft Ore UI) ──────────────
+// Voxel-style 7×7 pixel icons for the sidebar tabs (drawn as 2px blocks →
+// a crisp 14×14 glyph in the launcher's Minecraft look).
+static void draw_sidebar_icon(int tab, const ImVec2& pos, ImU32 col) {
+    static const char* kIcons[8][7] = {
+        // 0 Play — right-pointing arrow
+        { "X......", "XX.....", "XXX....", "XXXX...", "XXX....", "XX.....", "X......" },
+        // 1 Instances — 2×2 grid of blocks
+        { "XX..XX.", "XX..XX.", ".......", ".......", "XX..XX.", "XX..XX.", "......." },
+        // 2 Versions — stacked layers
+        { ".XXXXX.", ".......", "XXXXXXX", ".......", ".XXXXX.", ".......", "XXXXXXX" },
+        // 3 FPS — rising bar chart
+        { "....XX.", "....XX.", "..X.XX.", "..X.XX.", ".XX.XX.", ".XX.XX.", "XXXXXXX" },
+        // 4 Wardrobe — chest with latch
+        { ".......", "XXXXXXX", "X.....X", "X..X..X", "X.....X", "XXXXXXX", "......." },
+        // 5 Console — prompt ">_"
+        { "X......", "XX.....", "X.X....", "X..X...", "X.X....", "XX.....", "XXXXXX." },
+        // 6 Customize — two sliders
+        { "..X....", "XXXXXXX", "..X....", ".......", ".....X.", "XXXXXXX", ".....X." },
+        // 7 Settings — hex nut
+        { "..XXX..", ".XXXXX.", "XXXXXXX", "XXX.XXX", "XXXXXXX", ".XXXXX.", "..XXX.." },
+    };
+    if (tab < 0 || tab > 7) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (int r = 0; r < 7; ++r) {
+        const char* row = kIcons[tab][r];
+        for (int c = 0; c < 7 && row[c] != '\0'; ++c) {
+            if (row[c] != 'X') continue;
+            dl->AddRectFilled(ImVec2(pos.x + c * 2.0f, pos.y + r * 2.0f),
+                              ImVec2(pos.x + (c + 1) * 2.0f, pos.y + (r + 1) * 2.0f),
+                              col);
+        }
+    }
+}
+
 void Launcher::draw_ui() {
     using namespace ui_polish;
     const L10n& L = tr();
@@ -1524,7 +1606,7 @@ void Launcher::draw_ui() {
     // Wallpaper on → the root window is a barely-tinted pane so the video /
     // meadow shows through between the frosted cards.
     ImGui::PushStyleColor(ImGuiCol_WindowBg,
-        wallpaper_on_ ? ImVec4(kBg.x, kBg.y, kBg.z, 0.10f) : kBg);
+        wallpaper_on_ ? ImVec4(kBg.x, kBg.y, kBg.z, 0.15f) : kBg);
     ImGui::Begin("##launcher_main", nullptr,
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
@@ -1593,8 +1675,29 @@ void Launcher::draw_ui() {
         }
     }
 
+    // ── Top-right header bar: borderless fullscreen toggle (F11) ────────
+    {
+        const ImVec2 row0 = ImGui::GetCursorPos();
+        const std::string fs_lab =
+            fullscreen_ ? B.fullscreen_off : B.fullscreen_on;
+        const float btn_w = ImGui::CalcTextSize(fs_lab.c_str()).x + 34.0f;
+        const float btn_h = 26.0f;
+        ImGui::SetCursorPos(
+            ImVec2(row0.x + ImGui::GetContentRegionAvail().x - btn_w, row0.y));
+        const McPalette pal = fullscreen_ ? mc_active() : mc_secondary();
+        if (MinecraftButton(fs_lab.c_str(), ImVec2(btn_w, btn_h), pal,
+                            /*hover_tick=*/true, /*text_scale=*/0.92f))
+            toggle_fullscreen();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Borderless fullscreen on this monitor (F11)");
+        ImGui::SetCursorPos(ImVec2(row0.x, row0.y + btn_h + 8.0f));
+    }
+
     // ── Left sidebar ─────────────────────────────────────────────────────
-    const float side_w = 168.0f;
+    const float side_w = 184.0f;
+    // Frosted glass panel — same rgba(15,18,24) treatment as the cards.
+    ImGui::PushStyleColor(ImGuiCol_ChildBg,
+                          ImVec4(kFrost.x, kFrost.y, kFrost.z, g_card_opacity));
     ImGui::BeginChild("##sidebar", ImVec2(side_w, 0), ImGuiChildFlags_None,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
@@ -1606,7 +1709,7 @@ void Launcher::draw_ui() {
         ImGui::Separator();
         ImGui::Dummy(ImVec2(0, 8));
 
-        // Seven dedicated tabs — active ones wear the crimson Ore bevel.
+        // Eight dedicated tabs — active ones wear the accent Ore bevel.
         const char* labels[8] = {
             L.tab_play.c_str(),    B.tab_instances.c_str(), L.tab_versions.c_str(),
             L.tab_fps.c_str(),     B.tab_wardrobe.c_str(),  L.tab_console.c_str(),
@@ -1614,9 +1717,14 @@ void Launcher::draw_ui() {
         for (int i = 0; i < 8; ++i) {
             const bool sel = (page_ == static_cast<UiPage>(i));
             const McPalette pal = sel ? mc_active() : mc_secondary();
-            if (MinecraftButton(labels[i], ImVec2(-FLT_MIN, 34), pal, /*hover_tick=*/true))
+            const ImVec2 bp = ImGui::GetCursorScreenPos();
+            if (MinecraftButton(labels[i], ImVec2(-FLT_MIN, 38), pal, /*hover_tick=*/true))
                 page_ = static_cast<UiPage>(i);
-            if (i < 7) ImGui::Dummy(ImVec2(0, 4));
+            // Voxel pixel icon pinned to the button's left edge.
+            const ImU32 icol = ImGui::GetColorU32(
+                sel ? kText : ImVec4(kMuted.x, kMuted.y, kMuted.z, 0.95f));
+            draw_sidebar_icon(i, ImVec2(bp.x + 9.0f, bp.y + 12.0f), icol);
+            if (i < 7) ImGui::Dummy(ImVec2(0, 5));   // even rhythm
         }
 
         ImGui::Dummy(ImVec2(0, 10));
@@ -1624,6 +1732,7 @@ void Launcher::draw_ui() {
         ImGui::TextDisabled("v%s", APP_VERSION);
     }
     ImGui::EndChild();
+    ImGui::PopStyleColor();   // frosted sidebar glass
 
     // Hairline separator between sidebar and content.
     ImGui::SameLine(0, 10);
@@ -1687,20 +1796,262 @@ void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
     const ImGuiStyle& st = ImGui::GetStyle();
     panel_indent();
     page_title(L.tab_play.c_str());
-
-    card_begin("##hero");
     draw_banner("CreatorSS");
     ImGui::Dummy(ImVec2(0, 10));
 
-    // ── Two-column hero: Account & Nickname | Version quick selector ─────
-    const float half = row_item_width(2);
+    // ── Loader support gates (shared: right column + launch options) ────
+    const bool fabric_ok = version_supports_fabric(config_.selected_version);
+    const bool forge_ok = version_supports_forge(config_.selected_version);
+    const bool quilt_ok = version_supports_quilt(config_.selected_version);
+    const bool neoforge_ok = version_supports_neoforge(config_.selected_version);
+    const bool any_loader_ok = fabric_ok || forge_ok || quilt_ok || neoforge_ok;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 10));
-    ImGui::BeginChild("##hero_account", ImVec2(half, 0),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    if (config_.mod_loader == ModLoader::Fabric && !fabric_ok)
+        config_.mod_loader = ModLoader::Vanilla;
+    if (config_.mod_loader == ModLoader::Forge && !forge_ok)
+        config_.mod_loader = ModLoader::Vanilla;
+    if (config_.mod_loader == ModLoader::Quilt && !quilt_ok)
+        config_.mod_loader = ModLoader::Vanilla;
+    if (config_.mod_loader == ModLoader::NeoForge && !neoforge_ok)
+        config_.mod_loader = ModLoader::Vanilla;
+
+    // ── Two balanced columns: Account & Profile | Version, Loader & RAM ──
+    const float half = row_item_width(2);
+    const ImVec2 p0 = ImGui::GetCursorPos();
+
+    // Right column first — it defines the height both columns share.
+    ImGui::SetCursorPos(ImVec2(p0.x + half + st.ItemSpacing.x, p0.y));
+    card_begin("##col_verload");
+    {
+        ImGui::TextDisabled("%s", B.hero_instance.c_str());
+        ImGui::Separator();
+
+        // ── Active instance row (full width, with create/delete modals) ──────
+        Instance* cur_inst = instance_manager_.get_selected();
+        std::string cur_name = cur_inst ? cur_inst->name : "\xE2\x80\x94";
+        const float small_btn_w = ImGui::GetFrameHeight() * 1.6f;
+        const float inst_reserved = 2.0f * (small_btn_w + st.ItemSpacing.x) + 12.0f;
+        ImGui::SetNextItemWidth(std::max(200.0f, ImGui::GetContentRegionAvail().x - inst_reserved));
+        if (ImGui::BeginCombo("##instance_combo", cur_name.c_str())) {
+            for (const auto& up : instance_manager_.all()) {
+                bool sel = (cur_inst == up.get());
+                if (ImGui::Selectable(up->name.c_str(), sel)) {
+                    instance_manager_.set_selected(up.get());
+                    config_.selected_version = up->mc_version;
+                    config_.mod_loader = up->mod_loader;
+                    config_.memory_mb = up->memory_mb;
+                    for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
+                        if (RAM_OPTIONS[i] == up->memory_mb) { memory_index_ = i; break; }
+                    save_settings();
+                }
+                if (sel) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        ImVec2 btn_size(small_btn_w, small_btn_w);
+        ImGui::SameLine();
+        if (MinecraftButton("+", btn_size, mc_secondary())) {
+            std::snprintf(instance_name_buf_, sizeof(instance_name_buf_), "New Instance");
+            ImGui::OpenPopup("Create Instance");
+        }
+
+        if (ImGui::BeginPopupModal("Create Instance", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("Enter a name for the new instance:");
+            ImGui::InputText("##inst_name", instance_name_buf_, sizeof(instance_name_buf_));
+
+            std::string new_name(instance_name_buf_);
+            bool invalid_chars = (new_name.find_first_of("\\/:*?\"<>|") != std::string::npos ||
+                                  new_name == "." || new_name == "..");
+            bool is_empty = new_name.empty();
+            bool exists = (instance_manager_.find(new_name) != nullptr);
+
+            if (is_empty) {
+                ImGui::TextColored(kError, "Name cannot be empty");
+            } else if (invalid_chars) {
+                ImGui::TextColored(kError, "Name contains invalid characters (\\ / : * ? \" < > |)");
+            } else if (exists) {
+                ImGui::TextColored(kError, "Instance with this name already exists");
+            }
+
+            ImGui::Separator();
+
+            bool can_create = !is_empty && !invalid_chars && !exists;
+            if (!can_create) ImGui::BeginDisabled();
+
+            if (MinecraftButton("Create", ImVec2(120, 0), mc_primary())) {
+                std::string seed_v = config_.selected_version.empty() ? "1.20.1" : config_.selected_version;
+                Instance* ni = instance_manager_.create(new_name, seed_v, seed_v, config_.mod_loader);
+                if (ni) {
+                    ni->memory_mb = config_.memory_mb;
+                    ni->nickname = nickname_buf_;
+                    ni->save();
+
+                    instance_manager_.set_selected(ni);
+                    config_.selected_version = ni->mc_version;
+                    config_.mod_loader = ni->mod_loader;
+                    config_.memory_mb = ni->memory_mb;
+
+                    for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
+                        if (RAM_OPTIONS[i] == ni->memory_mb) { memory_index_ = i; break; }
+
+                    save_settings();
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            if (!can_create) ImGui::EndDisabled();
+
+            ImGui::SameLine();
+            if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary()))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        bool can_delete = (cur_inst != nullptr) && (instance_manager_.all().size() > 1) && !is_working;
+        if (!can_delete) ImGui::BeginDisabled();
+        if (MinecraftButton("-", btn_size, mc_secondary())) ImGui::OpenPopup("Delete Instance");
+        if (!can_delete) ImGui::EndDisabled();
+
+        if (ImGui::BeginPopupModal("Delete Instance", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (cur_inst) {
+                ImGui::Text("Are you sure you want to delete instance '%s'?", cur_inst->name.c_str());
+
+                static bool permanent_delete = false;
+                ImGui::Checkbox("Delete permanently (skip trash)", &permanent_delete);
+
+                if (!permanent_delete) {
+                    ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f),
+                                       "Instance will be moved to ~/.creatorss/trash/");
+                } else {
+                    ImGui::TextColored(kError, "WARNING: All mods and saves will be permanently deleted!");
+                }
+
+                ImGui::Separator();
+                if (MinecraftButton("Yes, Delete", ImVec2(120, 0), mc_active())) {
+                    instance_manager_.remove(cur_inst->name, permanent_delete);
+                    permanent_delete = false;
+
+                    Instance* next_inst = instance_manager_.get_selected();
+                    if (next_inst) {
+                        config_.selected_version = next_inst->mc_version;
+                        config_.mod_loader = next_inst->mod_loader;
+                        config_.memory_mb = next_inst->memory_mb;
+                        for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
+                            if (RAM_OPTIONS[i] == next_inst->memory_mb) { memory_index_ = i; break; }
+                    }
+                    save_settings();
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary())) {
+                    permanent_delete = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::EndPopup();
+        }
+
+        // Quick version selector.
+        ImGui::TextUnformatted(L.version.c_str());
+        if (!release_versions_.empty()) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##version_combo", config_.selected_version.c_str())) {
+                for (const auto& ver : release_versions_) {
+                    bool is_selected = (ver == config_.selected_version);
+                    if (ImGui::Selectable(ver.c_str(), is_selected)) {
+                        config_.selected_version = ver;
+                        if (version_supports_fabric(ver)) {
+                            config_.mod_loader = preferred_mod_loader_;
+                        } else {
+                            config_.mod_loader = ModLoader::Vanilla;
+                        }
+                        save_settings();
+                    }
+                    if (is_selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        } else {
+            const ImVec2 r_sz(ImGui::CalcTextSize(L.reload.c_str()).x + 24.0f, 0.0f);
+            if (MinecraftButton(L.reload.c_str(), r_sz, mc_primary())) reload_versions();
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, kError);
+            ImGui::TextWrapped("%s", L.versions_failed.c_str());
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.versions_failed_tip.c_str());
+        }
+
+        // Mod loader — full selector (the old glance line is gone).
+        ImGui::TextUnformatted(L.mod_loader.c_str());
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+
+        if (any_loader_ok) {
+            if (ImGui::BeginCombo("##loader_combo", loader_str(config_.mod_loader))) {
+                if (ImGui::Selectable("Vanilla", config_.mod_loader == ModLoader::Vanilla)) {
+                    config_.mod_loader = ModLoader::Vanilla;
+                    preferred_mod_loader_ = ModLoader::Vanilla;
+                    save_settings();
+                }
+                if (config_.mod_loader == ModLoader::Vanilla) ImGui::SetItemDefaultFocus();
+                if (fabric_ok) {
+                    if (ImGui::Selectable("Fabric", config_.mod_loader == ModLoader::Fabric)) {
+                        config_.mod_loader = ModLoader::Fabric;
+                        preferred_mod_loader_ = ModLoader::Fabric;
+                        save_settings();
+                    }
+                    if (config_.mod_loader == ModLoader::Fabric) ImGui::SetItemDefaultFocus();
+                }
+                if (forge_ok) {
+                    if (ImGui::Selectable("Forge", config_.mod_loader == ModLoader::Forge)) {
+                        config_.mod_loader = ModLoader::Forge;
+                        save_settings();
+                    }
+                    if (config_.mod_loader == ModLoader::Forge) ImGui::SetItemDefaultFocus();
+                }
+                if (quilt_ok) {
+                    if (ImGui::Selectable("Quilt", config_.mod_loader == ModLoader::Quilt)) {
+                        config_.mod_loader = ModLoader::Quilt;
+                        save_settings();
+                    }
+                    if (config_.mod_loader == ModLoader::Quilt) ImGui::SetItemDefaultFocus();
+                }
+                if (neoforge_ok) {
+                    if (ImGui::Selectable("NeoForge", config_.mod_loader == ModLoader::NeoForge)) {
+                        config_.mod_loader = ModLoader::NeoForge;
+                        save_settings();
+                    }
+                    if (config_.mod_loader == ModLoader::NeoForge) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+        } else {
+            ImGui::TextUnformatted("Vanilla");
+        }
+        ImGui::Dummy(ImVec2(0, 8));
+        // ── Live RAM slider (default 3072 MB) ────────────────────────────────
+        ImGui::TextUnformatted(L.memory_alloc.c_str());
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::SliderInt("##ram_slider", &config_.memory_mb, 512, 4096, "%d MB")) {
+            int best = 0;
+            for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
+                if (std::abs(RAM_OPTIONS[i] - config_.memory_mb) <
+                    std::abs(RAM_OPTIONS[best] - config_.memory_mb)) best = i;
+            memory_index_ = best;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
+    }
+    card_end(/*spacing=*/false);
+    const float col_h = ImGui::GetCursorPos().y - p0.y;
+
+    // Left column — matched to the right column so both cards end level.
+    ImGui::SetCursorPos(p0);
+    card_begin("##col_account", ImVec2(18, 14), ImVec2(half, col_h),
+               /*auto_h=*/false);
     {
         ImGui::TextDisabled("%s", B.hero_account.c_str());
         ImGui::Separator();
+
 
         // Account switcher + inline Microsoft action.
         int cur_acc = config_.account_type == 1 ? 1 : 0;
@@ -1774,314 +2125,12 @@ void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
             }
         }
     }
-    ImGui::EndChild();
-
-    ImGui::SameLine();
-    ImGui::BeginChild("##hero_version", ImVec2(0, 0),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-    {
-        ImGui::TextDisabled("%s", B.hero_instance.c_str());
-        ImGui::Separator();
-
-        // Quick version selector.
-        ImGui::TextUnformatted(L.version.c_str());
-        if (!release_versions_.empty()) {
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::BeginCombo("##version_combo", config_.selected_version.c_str())) {
-                for (const auto& ver : release_versions_) {
-                    bool is_selected = (ver == config_.selected_version);
-                    if (ImGui::Selectable(ver.c_str(), is_selected)) {
-                        config_.selected_version = ver;
-                        if (version_supports_fabric(ver)) {
-                            config_.mod_loader = preferred_mod_loader_;
-                        } else {
-                            config_.mod_loader = ModLoader::Vanilla;
-                        }
-                        save_settings();
-                    }
-                    if (is_selected) ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
-            }
-        } else {
-            const ImVec2 r_sz(ImGui::CalcTextSize(L.reload.c_str()).x + 24.0f, 0.0f);
-            if (MinecraftButton(L.reload.c_str(), r_sz, mc_primary())) reload_versions();
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Text, kError);
-            ImGui::TextWrapped("%s", L.versions_failed.c_str());
-            ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.versions_failed_tip.c_str());
-        }
-
-        // Current loader at a glance (full selector lives in launch options).
-        ImGui::TextDisabled("%s %s", B.loader_label.c_str(),
-                            loader_str(config_.mod_loader));
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-
-    ImGui::Dummy(ImVec2(0, 8));
-
-    // ── Active instance row (full width, with create/delete modals) ──────
-    Instance* cur_inst = instance_manager_.get_selected();
-    std::string cur_name = cur_inst ? cur_inst->name : "\xE2\x80\x94";
-    const float small_btn_w = ImGui::GetFrameHeight() * 1.6f;
-    const float inst_reserved = 2.0f * (small_btn_w + st.ItemSpacing.x) + 12.0f;
-    ImGui::SetNextItemWidth(std::max(200.0f, ImGui::GetContentRegionAvail().x - inst_reserved));
-    if (ImGui::BeginCombo("##instance_combo", cur_name.c_str())) {
-        for (const auto& up : instance_manager_.all()) {
-            bool sel = (cur_inst == up.get());
-            if (ImGui::Selectable(up->name.c_str(), sel)) {
-                instance_manager_.set_selected(up.get());
-                config_.selected_version = up->mc_version;
-                config_.mod_loader = up->mod_loader;
-                config_.memory_mb = up->memory_mb;
-                for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
-                    if (RAM_OPTIONS[i] == up->memory_mb) { memory_index_ = i; break; }
-                save_settings();
-            }
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        ImGui::EndCombo();
-    }
-    ImVec2 btn_size(small_btn_w, small_btn_w);
-    ImGui::SameLine();
-    if (MinecraftButton("+", btn_size, mc_secondary())) {
-        std::snprintf(instance_name_buf_, sizeof(instance_name_buf_), "New Instance");
-        ImGui::OpenPopup("Create Instance");
-    }
-
-    if (ImGui::BeginPopupModal("Create Instance", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Enter a name for the new instance:");
-        ImGui::InputText("##inst_name", instance_name_buf_, sizeof(instance_name_buf_));
-
-        std::string new_name(instance_name_buf_);
-        bool invalid_chars = (new_name.find_first_of("\\/:*?\"<>|") != std::string::npos ||
-                              new_name == "." || new_name == "..");
-        bool is_empty = new_name.empty();
-        bool exists = (instance_manager_.find(new_name) != nullptr);
-
-        if (is_empty) {
-            ImGui::TextColored(kError, "Name cannot be empty");
-        } else if (invalid_chars) {
-            ImGui::TextColored(kError, "Name contains invalid characters (\\ / : * ? \" < > |)");
-        } else if (exists) {
-            ImGui::TextColored(kError, "Instance with this name already exists");
-        }
-
-        ImGui::Separator();
-
-        bool can_create = !is_empty && !invalid_chars && !exists;
-        if (!can_create) ImGui::BeginDisabled();
-
-        if (MinecraftButton("Create", ImVec2(120, 0), mc_primary())) {
-            std::string seed_v = config_.selected_version.empty() ? "1.20.1" : config_.selected_version;
-            Instance* ni = instance_manager_.create(new_name, seed_v, seed_v, config_.mod_loader);
-            if (ni) {
-                ni->memory_mb = config_.memory_mb;
-                ni->nickname = nickname_buf_;
-                ni->save();
-
-                instance_manager_.set_selected(ni);
-                config_.selected_version = ni->mc_version;
-                config_.mod_loader = ni->mod_loader;
-                config_.memory_mb = ni->memory_mb;
-
-                for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
-                    if (RAM_OPTIONS[i] == ni->memory_mb) { memory_index_ = i; break; }
-
-                save_settings();
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        if (!can_create) ImGui::EndDisabled();
-
-        ImGui::SameLine();
-        if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary()))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    bool can_delete = (cur_inst != nullptr) && (instance_manager_.all().size() > 1) && !is_working;
-    if (!can_delete) ImGui::BeginDisabled();
-    if (MinecraftButton("-", btn_size, mc_secondary())) ImGui::OpenPopup("Delete Instance");
-    if (!can_delete) ImGui::EndDisabled();
-
-    if (ImGui::BeginPopupModal("Delete Instance", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (cur_inst) {
-            ImGui::Text("Are you sure you want to delete instance '%s'?", cur_inst->name.c_str());
-
-            static bool permanent_delete = false;
-            ImGui::Checkbox("Delete permanently (skip trash)", &permanent_delete);
-
-            if (!permanent_delete) {
-                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f),
-                                   "Instance will be moved to ~/.creatorss/trash/");
-            } else {
-                ImGui::TextColored(kError, "WARNING: All mods and saves will be permanently deleted!");
-            }
-
-            ImGui::Separator();
-            if (MinecraftButton("Yes, Delete", ImVec2(120, 0), mc_active())) {
-                instance_manager_.remove(cur_inst->name, permanent_delete);
-                permanent_delete = false;
-
-                Instance* next_inst = instance_manager_.get_selected();
-                if (next_inst) {
-                    config_.selected_version = next_inst->mc_version;
-                    config_.mod_loader = next_inst->mod_loader;
-                    config_.memory_mb = next_inst->memory_mb;
-                    for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
-                        if (RAM_OPTIONS[i] == next_inst->memory_mb) { memory_index_ = i; break; }
-                }
-                save_settings();
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
-            if (MinecraftButton("Cancel", ImVec2(120, 0), mc_secondary())) {
-                permanent_delete = false;
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        ImGui::EndPopup();
-    }
-
-    ImGui::Dummy(ImVec2(0, 8));
-
-    // ── Live RAM slider (default 3072 MB) ────────────────────────────────
-    ImGui::TextUnformatted(L.memory_alloc.c_str());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::SliderInt("##ram_slider", &config_.memory_mb, 512, 4096, "%d MB")) {
-        int best = 0;
-        for (int i = 0; i < RAM_OPTIONS_COUNT; ++i)
-            if (std::abs(RAM_OPTIONS[i] - config_.memory_mb) <
-                std::abs(RAM_OPTIONS[best] - config_.memory_mb)) best = i;
-        memory_index_ = best;
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
-
-    ImGui::Dummy(ImVec2(0, 6));
-
-    // ── Status + prominent PLAY button / live progress bar ───────────────
-    std::string status_line;
-    float pr = 0.0f;
-    {
-        std::lock_guard<std::mutex> lk(status_mutex_);
-        status_line = status_text;
-        pr = progress;
-    }
-    if (is_working) {
-        ImGui::TextUnformatted(status_line.c_str());
-        if (download_checking()) {
-            ImGui::SameLine();
-            ImGui::Text("  %s", L.dl_checking.c_str());
-        } else {
-            double speed = download_speed_mbps();
-            if (speed > 0.01) {
-                ImGui::SameLine();
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), L.dl_speed_fmt.c_str(), speed);
-                ImGui::Text("  %s", buf);
-            }
-            int eta = download_eta_seconds();
-            ImGui::SameLine();
-            if (eta < 0) {
-                ImGui::TextUnformatted("  \xE2\x80\x94");
-            } else if (eta > 0) {
-                int m = eta / 60;
-                int s2 = eta % 60;
-                char ebuf[64];
-                std::snprintf(ebuf, sizeof(ebuf), L.dl_eta_fmt.c_str(), m, s2);
-                ImGui::Text("  %s", ebuf);
-            }
-        }
-        ImGui::ProgressBar(pr, ImVec2(-FLT_MIN, 24));
-    } else {
-        if (!status_line.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("%s", status_line.c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::Dummy(ImVec2(0, 4));
-        // The big emerald PLAY — tactile bevel, hover tick, two-note chime.
-        if (MinecraftButton(L.play.c_str(), ImVec2(-FLT_MIN, 54.0f), mc_primary(),
-                            /*hover_tick=*/true, /*text_scale=*/1.35f)) {
-            config_.nickname = nickname_buf_;
-            save_settings();
-            ui_sounds::play_launch();
-            handle_play_button();
-        }
-    }
-    card_end();
+    card_end(/*spacing=*/false);
+    ImGui::SetCursorPos(ImVec2(p0.x, ImGui::GetCursorPos().y));
     ImGui::Dummy(ImVec2(0, 4));
 
-    // ── Launch options card: loader, Ultra FPS pack, folders ─────────────
+    // ── Launch options: Ultra FPS pack + folder shortcuts ───────────────
     card_begin("##launch_opts");
-
-    ImGui::TextUnformatted(L.mod_loader.c_str());
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-
-    const bool fabric_ok = version_supports_fabric(config_.selected_version);
-    const bool forge_ok = version_supports_forge(config_.selected_version);
-    const bool quilt_ok = version_supports_quilt(config_.selected_version);
-    const bool neoforge_ok = version_supports_neoforge(config_.selected_version);
-    const bool any_loader_ok = fabric_ok || forge_ok || quilt_ok || neoforge_ok;
-
-    if (config_.mod_loader == ModLoader::Fabric && !fabric_ok)
-        config_.mod_loader = ModLoader::Vanilla;
-    if (config_.mod_loader == ModLoader::Forge && !forge_ok)
-        config_.mod_loader = ModLoader::Vanilla;
-    if (config_.mod_loader == ModLoader::Quilt && !quilt_ok)
-        config_.mod_loader = ModLoader::Vanilla;
-    if (config_.mod_loader == ModLoader::NeoForge && !neoforge_ok)
-        config_.mod_loader = ModLoader::Vanilla;
-
-    if (any_loader_ok) {
-        if (ImGui::BeginCombo("##loader_combo", loader_str(config_.mod_loader))) {
-            if (ImGui::Selectable("Vanilla", config_.mod_loader == ModLoader::Vanilla)) {
-                config_.mod_loader = ModLoader::Vanilla;
-                preferred_mod_loader_ = ModLoader::Vanilla;
-                save_settings();
-            }
-            if (config_.mod_loader == ModLoader::Vanilla) ImGui::SetItemDefaultFocus();
-            if (fabric_ok) {
-                if (ImGui::Selectable("Fabric", config_.mod_loader == ModLoader::Fabric)) {
-                    config_.mod_loader = ModLoader::Fabric;
-                    preferred_mod_loader_ = ModLoader::Fabric;
-                    save_settings();
-                }
-                if (config_.mod_loader == ModLoader::Fabric) ImGui::SetItemDefaultFocus();
-            }
-            if (forge_ok) {
-                if (ImGui::Selectable("Forge", config_.mod_loader == ModLoader::Forge)) {
-                    config_.mod_loader = ModLoader::Forge;
-                    save_settings();
-                }
-                if (config_.mod_loader == ModLoader::Forge) ImGui::SetItemDefaultFocus();
-            }
-            if (quilt_ok) {
-                if (ImGui::Selectable("Quilt", config_.mod_loader == ModLoader::Quilt)) {
-                    config_.mod_loader = ModLoader::Quilt;
-                    save_settings();
-                }
-                if (config_.mod_loader == ModLoader::Quilt) ImGui::SetItemDefaultFocus();
-            }
-            if (neoforge_ok) {
-                if (ImGui::Selectable("NeoForge", config_.mod_loader == ModLoader::NeoForge)) {
-                    config_.mod_loader = ModLoader::NeoForge;
-                    save_settings();
-                }
-                if (config_.mod_loader == ModLoader::NeoForge) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-    } else {
-        ImGui::TextUnformatted("Vanilla");
-    }
-    ImGui::Dummy(ImVec2(0, 4));
-
     if (fabric_ok && config_.mod_loader == ModLoader::Fabric &&
         MinecraftInstaller::supportsPerformanceMods(config_.selected_version)) {
         if (ImGui::Checkbox(L.perf_mods.c_str(), &ultra_fps_checked_)) save_settings();
@@ -2136,6 +2185,77 @@ void Launcher::draw_play_page(const L10n& L, const L10nB& B) {
                 open_resource_packs();
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.rp_tip.c_str());
+        }
+    }
+    card_end();
+    ImGui::Dummy(ImVec2(0, 4));
+
+    // ── Bottom action bar: status + progress / PLAY — pinned to bottom ──
+    std::string status_line;
+    float pr = 0.0f;
+    {
+        std::lock_guard<std::mutex> lk(status_mutex_);
+        status_line = status_text;
+        pr = progress;
+    }
+    // Reserve the strip's natural height so it sits flush at the bottom of
+    // the visible area (scrolls into view only on tiny windows).
+    {
+        const float line_h = ImGui::GetTextLineHeight();
+        float inner;
+        if (is_working)
+            inner = line_h + 8.0f + 24.0f;               // status + progress
+        else if (!status_line.empty())
+            inner = line_h + 8.0f + 4.0f + 8.0f + 54.0f; // status + PLAY
+        else
+            inner = 4.0f + 8.0f + 54.0f;                 // PLAY only
+        const float bar_h = inner + 28.0f;                // card padding 14x2
+        const float avail = ImGui::GetContentRegionAvail().y;
+        if (avail > bar_h + 4.0f)
+            ImGui::Dummy(ImVec2(0, avail - bar_h));
+    }
+    card_begin("##action_bar");
+    // ── Status + prominent PLAY button / live progress bar ───────────────
+    if (is_working) {
+        ImGui::TextUnformatted(status_line.c_str());
+        if (download_checking()) {
+            ImGui::SameLine();
+            ImGui::Text("  %s", L.dl_checking.c_str());
+        } else {
+            double speed = download_speed_mbps();
+            if (speed > 0.01) {
+                ImGui::SameLine();
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), L.dl_speed_fmt.c_str(), speed);
+                ImGui::Text("  %s", buf);
+            }
+            int eta = download_eta_seconds();
+            ImGui::SameLine();
+            if (eta < 0) {
+                ImGui::TextUnformatted("  \xE2\x80\x94");
+            } else if (eta > 0) {
+                int m = eta / 60;
+                int s2 = eta % 60;
+                char ebuf[64];
+                std::snprintf(ebuf, sizeof(ebuf), L.dl_eta_fmt.c_str(), m, s2);
+                ImGui::Text("  %s", ebuf);
+            }
+        }
+        ImGui::ProgressBar(pr, ImVec2(-FLT_MIN, 24));
+    } else {
+        if (!status_line.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextUnformatted(status_line.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::Dummy(ImVec2(0, 4));
+        // The big emerald PLAY — tactile bevel, hover tick, two-note chime.
+        if (MinecraftButton(L.play.c_str(), ImVec2(-FLT_MIN, 54.0f), mc_primary(),
+                            /*hover_tick=*/true, /*text_scale=*/1.35f)) {
+            config_.nickname = nickname_buf_;
+            save_settings();
+            ui_sounds::play_launch();
+            handle_play_button();
         }
     }
     card_end();
@@ -3085,6 +3205,20 @@ void Launcher::draw_settings_page(const L10n& L, const L10nB& B) {
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0, 4));
 
+    // ── Borderless fullscreen (also F11 + top-right header button) ──────
+    {
+        const std::string fs_lab =
+            fullscreen_ ? B.fullscreen_off : B.fullscreen_on;
+        if (MinecraftButton(fs_lab.c_str(), ImVec2(-FLT_MIN, 0),
+                            fullscreen_ ? mc_active() : mc_secondary(),
+                            /*hover_tick=*/true))
+            toggle_fullscreen();
+    }
+
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2(0, 4));
+
     // Extreme Potato / Max FPS preset (aggressive options.txt + GC threads).
     if (ImGui::Checkbox(L.extreme_potato.c_str(), &extreme_potato_)) save_settings();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", L.extreme_tip.c_str());
@@ -3201,6 +3335,12 @@ void Launcher::draw_customize_page(const L10n& /*L*/, const L10nB& B) {
         wallpaper::set_source(wallpaper_file_);
         save_settings();
     }
+    // ── Explicit wallpaper status ────────────────────────────────────────
+    if (!wallpaper_file_.empty())
+        ImGui::TextColored(ImVec4(0.4235f, 0.7647f, 0.2863f, 1.0f),
+                           "Active Wallpaper: %s", wallpaper_file_.c_str());
+    else
+        ImGui::TextDisabled("No .mp4 loaded — click Import .mp4 Wallpaper");
     if (bg_files_.empty())
         ImGui::TextDisabled("%s", B.bg_none.c_str());
 

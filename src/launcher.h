@@ -76,6 +76,8 @@ struct L10nB {
     std::string bg_title, bg_live, bg_pick, bg_import, bg_none, bg_proc, bg_dim, bg_card;
     std::string accent_title, preset_emerald, preset_crimson, preset_cyan, preset_purple, preset_stone;
     std::string typo_title, font_label, font_modern, font_pixel, ui_scale, high_contrast, reduce_motion;
+    // Window controls (top-right header bar + Settings tab)
+    std::string fullscreen_on, fullscreen_off;
 };
 
 // Left-sidebar pages of the launcher window.
@@ -130,6 +132,12 @@ private:
     std::atomic<bool> hide_window_requested_{false};
     std::atomic<bool> show_window_requested_{false};
     std::atomic<bool> iconify_window_requested_{false};
+
+    // Windowed ↔ borderless fullscreen (F11 / header + Settings buttons).
+    bool fullscreen_ = false;              // true while on glfwSetWindowMonitor
+    bool f11_down_ = false;                // F11 edge detector (render loop)
+    int win_restore_x_ = 100, win_restore_y_ = 100;   // windowed geometry
+    int win_restore_w_ = 900, win_restore_h_ = 600;   // saved before switching
 
 
     std::atomic<bool> is_working{false};
@@ -191,7 +199,7 @@ private:
     bool font_rebuild_requested_ = false;   // atlas swap applied between frames
     bool high_contrast_ = false;
     bool reduce_motion_ = false;
-    float card_opacity_ = 0.92f;            // card ChildBg alpha 0.55 .. 1.0
+    float card_opacity_ = 0.76f;            // frosted card ChildBg alpha 0.55 .. 1.0
     char java_path_buf_[512] = "";
     std::string jvm_flags_;                  // editable base JVM flags
     char jvm_flags_buf_[1024] = "";
@@ -246,6 +254,7 @@ private:
     void setup_imgui(float dpi_scale);
     void rebuild_font(float dpi_scale);
     void handle_content_scale(float sx, float sy);
+    void toggle_fullscreen();
     void draw_ui();
     void draw_play_page(const L10n& L, const L10nB& B);
     void draw_instances_page(const L10n& L, const L10nB& B);

@@ -142,12 +142,20 @@ if(NOT IMGUI_FOUND)
 endif()
 
 # ========== BUILD EXECUTABLE ==========
-add_executable(CreatorSS ${SOURCES})
+# WIN32 = GUI subsystem: double-clicking CreatorSS.exe opens ONLY the
+# launcher window — never a black Command Prompt. The entry point is
+# WinMain (src/main.cpp), which forwards to the regular main().
+add_executable(CreatorSS WIN32 ${SOURCES})
 
-# .exe icon (Windows): embed creatorss.ico via resource file.
-# windres processes .rc automatically when file is added to sources.
+# .exe icon (Windows): embed the emerald/voxel creatorss.ico via resource
+# file. windres processes .rc automatically when file is added to sources.
 if(WIN32)
-    target_sources(CreatorSS PRIVATE creatorss.rc)
+    target_sources(CreatorSS PRIVATE app.rc)
+    if(MINGW)
+        # Explicit windows subsystem for MinGW/MSYS2 toolchains (belt and
+        # braces with the WIN32 keyword above): no console is allocated.
+        target_link_options(CreatorSS PRIVATE -mwindows)
+    endif()
 endif()
 
 # ========== [CreatorSS] STANDALONE STATIC LINK ==========
