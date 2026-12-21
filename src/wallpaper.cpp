@@ -379,7 +379,9 @@ struct Decoder {
         mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         mt->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
         mt->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
-        hr = r->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, mt);
+        // MinGW/Windows SDK: SetCurrentMediaType(stream, reserved, type)
+        hr = r->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                                    nullptr, mt);
         mt->Release();
         if (FAILED(hr)) {
             LOG_ERROR("wallpaper: SetCurrentMediaType(RGB32) failed (hr=" << std::hex << (unsigned)hr << ")");
