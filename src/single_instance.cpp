@@ -23,7 +23,7 @@ namespace single_instance {
 static HANDLE g_mutex = nullptr;
 
 bool acquire() {
-    const wchar_t* name = L"Local\\Murgi_SingleInstance_Mutex";
+    const wchar_t* name = L"Local\\CreatorSS_SingleInstance_Mutex";
     g_mutex = CreateMutexW(nullptr, TRUE, name);
     
     if (g_mutex == nullptr) {
@@ -33,7 +33,7 @@ bool acquire() {
     
     DWORD err = GetLastError();
     if (err == ERROR_ALREADY_EXISTS) {
-        LOG_WARN("Another Murgi instance is already running");
+        LOG_WARN("Another CreatorSS instance is already running");
         CloseHandle(g_mutex);
         g_mutex = nullptr;
         return false;
@@ -65,7 +65,7 @@ bool acquire() {
         lock_dir = std::filesystem::temp_directory_path();
     }
 
-    std::filesystem::path lock_path = lock_dir / "murgi.lock";
+    std::filesystem::path lock_path = lock_dir / "creatorss.lock";
     std::string path_str = lock_path.string();
 
     g_lock_fd = open(path_str.c_str(), O_RDWR | O_CREAT, 0644);
@@ -75,7 +75,7 @@ bool acquire() {
     }
     
     if (flock(g_lock_fd, LOCK_EX | LOCK_NB) != 0) {
-        LOG_WARN("Another Murgi instance is already running");
+        LOG_WARN("Another CreatorSS instance is already running");
         close(g_lock_fd);
         g_lock_fd = -1;
         return false;

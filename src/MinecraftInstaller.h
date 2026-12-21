@@ -36,11 +36,19 @@ namespace MinecraftInstaller
     std::string last_error();
 
     bool installPerformanceMods(const std::filesystem::path& game_dir,
-                                const std::string& mc_version);
+                                const std::string& mc_version,
+                                bool extreme_potato = false);
 
-    // Ultra FPS pack (Sodium / Lithium / FerriteCore / ImmediatelyFast /
-    // Entity Culling) существует только для Minecraft 1.16.4+.
-    // Ниже этой версии моды не показываются в UI и не устанавливаются.
+    // Applies the Ultra FPS options.txt profile directly (no mods). Used
+    // when Extreme Potato is on but the pack itself isn't being installed.
+    void apply_fps_options(const std::filesystem::path& game_dir,
+                           bool extreme_potato);
+
+    // Ultra FPS pack (Fabric API, Sodium, Lithium, FerriteCore,
+    // ImmediatelyFast, Entity Culling, ModernFix, BadOptimizations,
+    // More Culling, Noisium, Dynamic FPS — fetched from Modrinth; a mod
+    // without a build for the target version is skipped) exists only for
+    // Minecraft 1.16.4+. Below that version nothing is shown or installed.
     bool supportsPerformanceMods(const std::string& mc_version);
     std::string findFabricDir(const std::string& mc_version);
 }

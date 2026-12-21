@@ -24,8 +24,8 @@ int main(int argc, char** argv) {
         LOG_WARN("Another instance is already running — exiting");
 #ifdef _WIN32
         MessageBoxW(nullptr,
-                    L"[Murgi] is already running.",
-                    L"[Murgi]",
+                    L"CreatorSS is already running.",
+                    L"CreatorSS",
                     MB_OK | MB_ICONINFORMATION);
 #endif
         return 0;

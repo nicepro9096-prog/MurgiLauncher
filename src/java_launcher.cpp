@@ -125,8 +125,8 @@ static std::string to_argfile_encoding(const std::string& utf8, bool& lossy) {
 // UTILITIES
 // =========================================================================
 
-static std::string getOptimizationFlags(int javaVersion) {
-    // [Murgi] Low-overhead G1GC profile tuned for low-spec machines:
+static std::string getOptimizationFlags(int javaVersion, bool extreme_potato) {
+    // [CreatorSS] Low-overhead G1GC profile tuned for low-spec machines:
     // dual-core CPU + integrated graphics + 8 GB of RAM (3 GB heap default).
     // All flags below are valid on Java 8+ (the whole supported range).
     //   - short pauses (50 ms target) for smoother frametimes,
@@ -145,6 +145,11 @@ static std::string getOptimizationFlags(int javaVersion) {
     // Compact object headers (JDK 24+ product flag) shave ~10% off heap
     // overhead — nice bonus on an 8 GB machine when it is available.
     if (javaVersion >= 25) flags += " -XX:+UseCompactObjectHeaders";
+    // Extreme Potato / Max FPS: pin G1's background worker threads to the
+    // two physical cores of the i5-6300U so GC work never fights the game
+    // render thread on the other hyperthreads.
+    if (extreme_potato)
+        flags += " -XX:ConcGCThreads=2 -XX:ParallelGCThreads=2";
     return flags;
 }
 
@@ -639,7 +644,9 @@ static bool launch_impl(const std::string& nickname_raw,
                         const fs::path& argfile_dir,
                         const std::string& java_override,
                         bool wait_for_exit,
-                        const JavaLauncher::AuthInfo* auth = nullptr) {
+                        const JavaLauncher::AuthInfo* auth = nullptr,
+                        bool extreme_potato = false,
+                        const std::string& jvm_flags_override = "") {
 
     // Аккаунт: по умолчанию офлайн/локальный; при auth->microsoft —
     // настоящая сессия Microsoft (accessToken + userType=msa + профильный UUID).
@@ -994,8 +1001,8 @@ static bool launch_impl(const std::string& nickname_raw,
         replace_all("${user_type}", user_type);
         replace_all("${user_properties}", "{}");
         replace_all("${version_type}", "release");
-        replace_all("${launcher_name}", "[Murgi]");
-        replace_all("${launcher_version}", "1.0.4");
+        replace_all("${launcher_name}", "CreatorSS");
+        replace_all("${launcher_version}", "1.1.0");
         replace_all("${library_directory}", launcher_paths::shared_libraries_dir().string());
         replace_all("${classpath_separator}", std::string(1, CLASSPATH_SEP));
         replace_all("${natives_directory}", natives_dir.string());
@@ -1039,13 +1046,24 @@ static bool launch_impl(const std::string& nickname_raw,
     jvm_args.push_back("-Xmx" + std::to_string(memory_mb) + "M");
     jvm_args.push_back("-Xms" + std::to_string(std::min(memory_mb, 512)) + "M");
     {
-        std::istringstream flags(getOptimizationFlags(javaVersion));
+        // User-edited base flags from Settings replace the built-in G1GC
+        // profile; the Extreme Potato dual-core GC threads are appended on
+        // top of either variant.
+        std::string flag_str;
+        if (jvm_flags_override.empty()) {
+            flag_str = getOptimizationFlags(javaVersion, extreme_potato);
+        } else {
+            flag_str = jvm_flags_override;
+            if (extreme_potato)
+                flag_str += " -XX:ConcGCThreads=2 -XX:ParallelGCThreads=2";
+        }
+        std::istringstream flags(flag_str);
         std::string f;
         while (flags >> f) jvm_args.push_back(f);
     }
     jvm_args.push_back("-Djava.library.path=" + natives_dir.string());
-    jvm_args.push_back("-Dminecraft.launcher.brand=[Murgi]");
-    jvm_args.push_back("-Dminecraft.launcher.version=1.0.4");
+    jvm_args.push_back("-Dminecraft.launcher.brand=CreatorSS");
+    jvm_args.push_back("-Dminecraft.launcher.version=1.1.0");
     jvm_args.push_back("-Dfile.encoding=UTF-8");
     
     // Читаем arguments.jvm из JSON (сюда попадут -p, --add-modules, --add-opens от NeoForge)
@@ -1271,7 +1289,8 @@ bool JavaLauncher::launch(const Instance& inst, bool wait_for_exit,
     return launch_impl(inst.nickname, inst.version_id, inst.mc_version,
                        inst.memory_mb, inst.game_dir(),
                        launcher_paths::shared_assets_dir(), inst.mods_dir(),
-                       inst.root_path, inst.java_path, wait_for_exit, auth);
+                       inst.root_path, inst.java_path, wait_for_exit, auth,
+                       inst.extreme_potato, inst.jvm_flags);
 }
 
 void JavaLauncher::open_url(const std::string& url) {

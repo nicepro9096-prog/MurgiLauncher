@@ -187,7 +187,7 @@ namespace downloader {
             if (!file) { curl_easy_cleanup(curl); set_install_error("Failed to open " + path.string()); return false; }
             curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -221,7 +221,7 @@ namespace downloader {
         std::string data;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_string_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &data);
@@ -298,7 +298,7 @@ namespace downloader {
             apply_tls(curl);
             curl_easy_setopt(curl, CURLOPT_URL, it.url.c_str());
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(curl, CURLOPT_USERAGENT, "Murgi/1.0.4");
+            curl_easy_setopt(curl, CURLOPT_USERAGENT, "CreatorSS/1.1.0");
             curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
             curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
             curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -370,7 +370,7 @@ namespace downloader {
             }
         }
 
-        // [Murgi] Parallel verification: cached files that only have a SHA1
+        // [CreatorSS] Parallel verification: cached files that only have a SHA1
         // (no size to cheaply compare) are hashed across a thread pool
         // instead of one-by-one on the main thread. Corrupt ones re-download.
         if (!to_verify.empty()) {
@@ -574,7 +574,7 @@ namespace downloader {
             if (!index_sha.empty() && !verify_sha1(index_file, index_sha)) { set_install_error("SHA1 mismatch: asset index " + asset_index_id); return false; }
         }
 
-        // [Murgi] Skip redundant asset checks: once a full pass verified this
+        // [CreatorSS] Skip redundant asset checks: once a full pass verified this
         // exact index, a marker file lets later launches skip re-reading the
         // index and re-stat'ing thousands of cached objects entirely.
         // The marker is only written after a fully successful pass and is
@@ -623,12 +623,13 @@ namespace downloader {
     }
 }
 
-// [Murgi] Ultra FPS options.txt profile for integrated GPUs (Intel HD 520,
+// [CreatorSS] Ultra FPS options.txt profile for integrated GPUs (Intel HD 520,
 // Radeon iGPU, ...). Applied on every launch while the profile is enabled,
 // so in-game tweaks to these keys are re-enforced. Unknown keys are ignored
 // by Minecraft, so both the modern and the pre-1.13 particle key are written.
+// extreme_potato adds the aggressive extras (mipmap levels 0).
 namespace {
-bool apply_ultra_fps_options(const fs::path& game_dir) {
+bool apply_ultra_fps_options(const fs::path& game_dir, bool extreme_potato) {
     fs::path opts = game_dir / "options.txt";
     std::vector<std::string> lines;
     std::map<std::string, size_t> index;
@@ -660,6 +661,8 @@ bool apply_ultra_fps_options(const fs::path& game_dir) {
     set_kv("particles", "2");          // 0=all, 1=decreased, 2=minimal
     set_kv("particleSetting", "2");    // same option on older versions
     set_kv("entityShadows", "false");  // no entity shadows
+    if (extreme_potato)
+        set_kv("mipmapLevels", "0");   // no mipmaps — big iGPU texture savings
 
     std::error_code ec;
     fs::create_directories(game_dir, ec);
@@ -673,13 +676,23 @@ bool apply_ultra_fps_options(const fs::path& game_dir) {
         LOG_ERROR("Failed writing " << opts.string());
         return false;
     }
-    LOG_INFO("Ultra FPS options applied: " << opts.string());
+    LOG_INFO((extreme_potato ? "Extreme Potato options applied: "
+                             : "Ultra FPS options applied: ")
+             << opts.string());
     return true;
 }
 } // namespace
 
+// Public wrapper: applies the FPS options profile without installing mods
+// (used when Extreme Potato is enabled on vanilla / unsupported versions).
+void MinecraftInstaller::apply_fps_options(const fs::path& game_dir,
+                                           bool extreme_potato) {
+    apply_ultra_fps_options(game_dir, extreme_potato);
+}
+
 // Вне namespace downloader
-bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const std::string& mc_version) {
+bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const std::string& mc_version,
+                                                bool extreme_potato) {
     if (!MinecraftInstaller::supportsPerformanceMods(mc_version)) { LOG_INFO("Ultra FPS pack skipped: no performance mods exist for Minecraft " << mc_version); return true; }
     MinecraftInstaller::g_cancel_requested.store(false);
     downloader::reset_speed_state();
@@ -689,8 +702,11 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         fs::path manifest_path = mods_dir / ".launcher-mods.json";
         json manifest = json::object();
         if (fs::exists(manifest_path)) { try { std::ifstream mf(manifest_path); mf >> manifest; } catch (...) { manifest = json::object(); } }
-        // [Murgi] Ultra FPS profile: full Fabric performance pack fetched
+        // [CreatorSS] Ultra FPS profile: full Fabric performance pack fetched
         // from Modrinth (Fabric API is the library the pack depends on).
+        // Every entry is version-matched per Minecraft version + Fabric
+        // loader; a mod without a build for this version is skipped (and
+        // its stale jar removed) instead of failing the whole pack.
         const std::pair<std::string, std::string> mods[] = {
             {"Fabric API", "fabric-api"},
             {"Sodium", "sodium"},
@@ -698,6 +714,11 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
             {"FerriteCore", "ferrite-core"},
             {"ImmediatelyFast", "immediatelyfast"},
             {"Entity Culling", "entityculling"},
+            {"ModernFix", "modernfix"},
+            {"BadOptimizations", "badoptimizations"},
+            {"More Culling", "moreculling"},
+            {"Noisium", "noisium"},
+            {"Dynamic FPS", "dynamicfps"},
         };
         std::vector<downloader::DownloadItem> items;
         json new_manifest = json::object();
@@ -742,10 +763,12 @@ bool MinecraftInstaller::installPerformanceMods(const fs::path& game_dir, const 
         }
         if (!downloader::parallel_download(std::move(items), "Mods", 16, 45, 95)) return false;
         std::ofstream mf(manifest_path); mf << new_manifest.dump(2);
-        // [Murgi] Apply the video-settings profile alongside the mods.
-        apply_ultra_fps_options(game_dir);
+        // [CreatorSS] Apply the video-settings profile alongside the mods.
+        apply_ultra_fps_options(game_dir, extreme_potato);
         LOG_INFO("Ultra FPS profile installed: Fabric API, Sodium, Lithium, "
-                 "FerriteCore, ImmediatelyFast, Entity Culling + options.txt");
+                 "FerriteCore, ImmediatelyFast, Entity Culling, ModernFix, "
+                 "BadOptimizations, More Culling, Noisium, Dynamic FPS "
+                 "+ options.txt");
         return true;
     } catch (const std::exception& e) { LOG_ERROR("Mods install error: " << e.what()); return false; }
 }
