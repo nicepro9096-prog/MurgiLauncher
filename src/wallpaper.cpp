@@ -379,10 +379,10 @@ struct Decoder {
         mt->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         mt->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
         mt->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
-        hr = r->SetMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, mt);
+        hr = r->SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, mt);
         mt->Release();
         if (FAILED(hr)) {
-            LOG_ERROR("wallpaper: SetMediaType(RGB32) failed (hr=" << std::hex << (unsigned)hr << ")");
+            LOG_ERROR("wallpaper: SetCurrentMediaType(RGB32) failed (hr=" << std::hex << (unsigned)hr << ")");
             r->Release();
             return nullptr;
         }
@@ -475,7 +475,7 @@ struct Decoder {
                 v.vt = VT_I8;
                 v.hVal.QuadPart = 0;
                 static const GUID kGuidNull = {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};
-                reader->SetCurrentPosition(kGuidNull, &v);  // rewind to 0
+                reader->SetCurrentPosition(kGuidNull, v);  // rewind to 0
                 PropVariantClear(&v);
                 start = clock::now();
                 last_hns = 0;
